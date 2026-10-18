@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   BarChart3,
   Bell,
+  Building2,
   BookOpen,
   Boxes,
   Briefcase,
@@ -218,6 +219,7 @@ export const NAV_BY_ROLE: Record<Role, NavSection[]> = {
       title: "Administration",
       items: [
         { label: "Data Management", href: "/admin/data", icon: Database },
+        { label: "University Structure", href: "/admin/departments", icon: Building2 },
         { label: "Users & Roles", href: "/admin/users", icon: ShieldCheck },
         { label: "Forms Manager", href: "/admin/forms", icon: FormInput },
         { label: "Complaint Routing", href: "/admin/complaints", icon: MessageSquareWarning },

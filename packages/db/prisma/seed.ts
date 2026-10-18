@@ -41,6 +41,18 @@ async function nextComplaintRefNo(year: number): Promise<string> {
 async function main() {
   console.log("── UniSphere seed ─────────────────────────────");
 
+  // ── University structure (departments already verified in project data) ─
+  for (const [name, programmes] of [
+    ["Computer Science", ["BSCS"]],
+    ["Examinations & Coordination", []],
+  ] as const) {
+    await prisma.department.upsert({
+      where: { name },
+      update: { programmes: [...programmes] },
+      create: { name, programmes: [...programmes] },
+    });
+  }
+
   // ── Users (5 roles; demo logins for the FYP-II defence) ────────────────
   const student = await upsertUser({
     email: "student@shu.edu.pk",

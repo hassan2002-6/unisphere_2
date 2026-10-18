@@ -18,6 +18,8 @@
  */
 
 import { prisma, type User } from "@unisphere/db";
+import { analyzeImport, applyImport } from "@/server/services/import-admin";
+import { parseCsv } from "@/lib/csv";
 import { getStudentAttendance, markAttendance } from "@/server/services/attendance";
 import { createAssessment, enterScores, getFacultyMarksOverview, getStudentMarks, publishResults } from "@/server/services/marks";
 import { searchStudents, getStudentAcademicProfile } from "@/server/services/students";
@@ -354,6 +356,96 @@ async function main() {
   );
   await expectThrow("replying in someone else's conversation is rejected", async () =>
     replyToConversation(student2, conv.id, "intrusion attempt"),
+  );
+
+  // ── 4b. Admin data import (§7): preview, validation, duplicates, xlsx ────
+  console.log("\n4b. Admin data import — preview, validation, duplicates, transactional apply");
+  const importCsvText = [
+    "name,email,registrationNo,department,program,batch,semester,section",
+    "E2E Import One,e2e-import-1@shu.edu.pk,E2EIMP001,Computer Science,BSCS,2024,2,A",
+    "E2E Import Two,e2e-import-2@shu.edu.pk,E2EIMP002,Computer Science,BSCS,2024,2,B",
+    "E2E Bad Dept,e2e-import-3@shu.edu.pk,E2EIMP003,Underwater Basket Weaving,BSCS,2024,2,A",
+    "E2E Bad Program,e2e-import-4@shu.edu.pk,E2EIMP004,Computer Science,BSXYZ,2024,2,A",
+    "E2E Import One,e2e-import-1@shu.edu.pk,E2EIMP001,Computer Science,BSCS,2024,2,A",
+    "E2E Bad Semester,e2e-import-5@shu.edu.pk,E2EIMP005,Computer Science,BSCS,2024,99,A",
+  ].join("\n");
+  const csvBytes = new TextEncoder().encode(importCsvText).buffer as ArrayBuffer;
+
+  const importPreview = await analyzeImport(admin, "students", "e2e-import.csv", csvBytes);
+  ok("preview plans exactly the two valid creates", importPreview.createCount === 2, `create=${importPreview.createCount}`);
+  ok("preview flags the four invalid rows", importPreview.errorCount === 4, `errors=${importPreview.errorCount}`);
+  ok(
+    "unknown department is rejected with a clear message",
+    importPreview.rows.some((r) => (r.message ?? "").includes("not configured")),
+  );
+  ok(
+    "programme outside the department's offer is rejected",
+    importPreview.rows.some((r) => (r.message ?? "").includes("is not offered by")),
+  );
+  ok(
+    "out-of-range semester is rejected",
+    importPreview.rows.some((r) => (r.message ?? "").includes("semester must be 1–12")),
+  );
+  ok(
+    "duplicate email inside the file is detected",
+    importPreview.rows.some((r) => (r.message ?? "").includes("duplicate email in this file")),
+  );
+  ok("preview writes nothing to the database", (await prisma.user.count({ where: { email: { startsWith: "e2e-import-" } } })) === 0);
+
+  await expectThrow("non-admins cannot run an import", async () =>
+    analyzeImport(student, "students", "e2e-import.csv", csvBytes),
+  );
+
+  const importReport = await applyImport(admin, "students", "e2e-import.csv", csvBytes);
+  ok("apply creates exactly the valid rows", importReport.created === 2 && importReport.updated === 0, `created=${importReport.created}`);
+  ok(
+    "apply reports every skipped row with its line number",
+    importReport.skipped === 4 && importReport.errors.every((e) => e.line > 0),
+  );
+  const importedUsers = await prisma.user.findMany({
+    where: { email: { startsWith: "e2e-import-" } },
+    select: { id: true, clerkId: true, department: true, studentProfile: { select: { program: true } } },
+  });
+  cleanup.accountIds.push(...importedUsers.map((u) => u.id));
+  ok("imported students exist as records only (pending accounts, no login)", importedUsers.length === 2 && importedUsers.every((u) => u.clerkId.startsWith("pending:")));
+  ok(
+    "student department + programme landed on the record",
+    importedUsers.every((u) => u.department === "Computer Science" && u.studentProfile?.program === "BSCS"),
+  );
+
+  const rerun = await applyImport(admin, "students", "e2e-import.csv", csvBytes);
+  ok(
+    "re-importing the identical file updates instead of duplicating",
+    rerun.created === 0 && rerun.updated === 2 && (await prisma.user.count({ where: { email: { startsWith: "e2e-import-" } } })) === 2,
+  );
+
+  ok(
+    "the import is recorded in the audit log",
+    (await prisma.auditLog.count({ where: { action: "admin.import", entity: "Import" } })) >= 1,
+  );
+
+  // Excel path: the same rows as a real .xlsx workbook go through the same pipeline.
+  const XLSX = await import("xlsx");
+  const xlsxSheet = XLSX.utils.aoa_to_sheet(parseCsv(importCsvText));
+  const xlsxBook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(xlsxBook, xlsxSheet, "students");
+  const xlsxBytes = XLSX.write(xlsxBook, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
+  const xlsxPreview = await analyzeImport(admin, "students", "e2e-import.xlsx", xlsxBytes);
+  ok(
+    "xlsx uploads run through the identical validation",
+    xlsxPreview.createCount + xlsxPreview.updateCount === 2 && xlsxPreview.errorCount === 4,
+    `create=${xlsxPreview.createCount} update=${xlsxPreview.updateCount} errors=${xlsxPreview.errorCount}`,
+  );
+
+  // Course rows validate departments too.
+  const courseCsv = [
+    "courseCode,title,section,department,semester,credits,facultyEmail",
+    "E2E-999,Transactional Test,Z,No Such Department,Spring 2026,3,",
+  ].join("\n");
+  const coursePreview = await analyzeImport(admin, "courses", "e2e-course.csv", new TextEncoder().encode(courseCsv).buffer as ArrayBuffer);
+  ok(
+    "course rows validate their department the same way",
+    coursePreview.errorCount === 1 && (coursePreview.rows[0]?.message ?? "").includes("not configured"),
   );
 
   // ── 5. Admin role change + audit ──────────────────────────────────────────
@@ -1402,7 +1494,7 @@ async function main() {
   };
   console.log(
     `  removed ${removed.attendance} attendance rows · ${removed.results} results · ${removed.assessments} assessment(s) · ` +
-      `${removed.messages} message(s) · ${removed.clashes} clash report(s) · ${removed.slots} session(s) · ` +
+      `${removed.messages} message(s) · ${removed.conversations} conversation(s) · ${removed.clashes} clash report(s) · ${removed.slots} session(s) · ` +
       `${removed.fyp} FYP application(s) · ${removed.classes} test class(es) · ${removed.assignments} assignment(s) · ` +
       `${removed.complaints} complaint(s) · ${removed.formSubmissions} form submission(s) · ${removed.templates} template(s) · ` +
       `${removed.timetableRevisions} revision(s) · ${removed.corrections} correction(s) · ${removed.accounts} test account(s) · ` +

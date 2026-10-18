@@ -2,6 +2,7 @@ import Link from "next/link";
 import {
   ClipboardCheck,
   Database,
+  Building2,
   FileSpreadsheet,
   GraduationCap,
   Library,
@@ -130,8 +131,14 @@ export default async function AdminDataPage({
     {
       href: "/admin/data/import",
       icon: FileSpreadsheet,
-      title: "CSV import",
-      body: "Bulk-enter students, faculty and course sections from validated CSV templates with per-row error reports.",
+      title: "Data import (CSV / Excel)",
+      body: "Upload CSV or Excel files for students, faculty and course sections — preview every row, then write the valid ones in one transaction with a downloadable error report.",
+    },
+    {
+      href: "/admin/departments",
+      icon: Building2,
+      title: "University structure",
+      body: "Configure the departments and degree programmes the portal and the import validator know about.",
     },
     {
       href: "/admin/complaints",

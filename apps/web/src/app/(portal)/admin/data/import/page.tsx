@@ -3,7 +3,7 @@ import { ArrowLeft, FileSpreadsheet } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { can } from "@/lib/rbac";
 import { PageHeader } from "@/components/page-header";
-import { ImportForm } from "@/components/admin-import-form";
+import { ImportWizard } from "@/components/admin-import-wizard";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 
@@ -14,10 +14,10 @@ export default async function AdminImportPage() {
   if (!can(user.role, "users.manage")) {
     return (
       <>
-        <PageHeader icon={FileSpreadsheet} title="CSV import" />
+        <PageHeader icon={FileSpreadsheet} title="Data import" />
         <Alert variant="warning">
           <AlertTitle>No access</AlertTitle>
-          <AlertDescription>CSV import is limited to administrators.</AlertDescription>
+          <AlertDescription>Data import is limited to administrators.</AlertDescription>
         </Alert>
       </>
     );
@@ -26,10 +26,10 @@ export default async function AdminImportPage() {
   return (
     <>
       <PageHeader
-        breadcrumbs={[{ label: "Data management", href: "/admin/data" }, { label: "CSV import" }]}
+        breadcrumbs={[{ label: "Data management", href: "/admin/data" }, { label: "Data import" }]}
         icon={FileSpreadsheet}
-        title="CSV import"
-        description="Bulk-enter students, faculty and course sections. Existing records (matched by email, employee ID or course section) are updated instead of duplicated."
+        title="Data import"
+        description="Bulk-enter students, faculty and course sections from CSV or Excel. Preview every row first — the valid rows are written in one transaction, and existing records (matched by email, employee ID or course section) are updated instead of duplicated."
         actions={
           <Button asChild variant="ghost" size="sm">
             <Link href="/admin/data">
@@ -39,7 +39,7 @@ export default async function AdminImportPage() {
           </Button>
         }
       />
-      <ImportForm />
+      <ImportWizard />
     </>
   );
 }
