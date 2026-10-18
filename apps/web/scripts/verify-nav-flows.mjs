@@ -200,6 +200,20 @@ async function signIn(profileName, port, email, secret, width = 1440) {
   }
 }
 
+/** Wait for location.pathname WITHOUT issuing a navigation (keeps history intact). */
+async function waitPath(cdp, path, tries = 120) {
+  for (let i = 0; i < tries; i++) {
+    await sleep(250);
+    try {
+      const p = await js(cdp, "location.pathname");
+      if (p === path) return true;
+    } catch {
+      // mid-navigation
+    }
+  }
+  return false;
+}
+
 const ERROR_MARKERS = [
   "Application error",
   "This page could not be found",
@@ -288,25 +302,28 @@ async function main() {
       const histA = await s.cdp.send("Page.getNavigationHistory");
       const back = histA.entries[histA.currentIndex - 1];
       await s.cdp.send("Page.navigateToHistoryEntry", { entryId: back.id });
-      const afterBack = await goto(s.cdp, back.url, (st) => st.path === "/messages", 40);
-      check("CDP back returns to the previous page", afterBack.path === "/messages", afterBack.path);
+      const backOk = await waitPath(s.cdp, "/messages");
+      check("CDP back returns to the previous page", backOk, await js(s.cdp, "location.pathname").catch(() => "?"));
       const histB = await s.cdp.send("Page.getNavigationHistory");
       const fwd = histB.entries[histB.currentIndex + 1];
-      await s.cdp.send("Page.navigateToHistoryEntry", { entryId: fwd.id });
-      const afterFwd = await goto(s.cdp, fwd.url, (st) => st.path === "/notifications", 40);
-      check("CDP forward returns to the next page", afterFwd.path === "/notifications", afterFwd.path);
+      if (fwd) {
+        await s.cdp.send("Page.navigateToHistoryEntry", { entryId: fwd.id });
+        const fwdOk = await waitPath(s.cdp, "/notifications");
+        check("CDP forward returns to the next page", fwdOk, await js(s.cdp, "location.pathname").catch(() => "?"));
+      } else {
+        check("CDP forward returns to the next page", false, "no forward entry after back");
+      }
 
       // In-app link click → history back
       await goto(s.cdp, `${BASE}/dashboard`, (st) => st.path === "/dashboard");
       await js(s.cdp, `document.querySelector('aside a[href="/profile"]')?.click(), true`);
-      await goto(s.cdp, `${BASE}/profile`, (st) => st.path === "/profile", 60).catch(() => {});
-      const atProfile = await js(s.cdp, "location.pathname");
-      check("in-app navigation reaches /profile", atProfile === "/profile", atProfile);
+      const clickedOk = await waitPath(s.cdp, "/profile", 60);
+      check("in-app navigation reaches /profile", clickedOk, await js(s.cdp, "location.pathname").catch(() => "?"));
       const histC = await s.cdp.send("Page.getNavigationHistory");
       const prev = histC.entries[histC.currentIndex - 1];
       await s.cdp.send("Page.navigateToHistoryEntry", { entryId: prev.id });
-      const backHome = await goto(s.cdp, prev.url, (st) => st.path === "/dashboard", 40);
-      check("history back after an in-app click returns to the dashboard", backHome.path === "/dashboard", backHome.path);
+      const backHomeOk = await waitPath(s.cdp, "/dashboard");
+      check("history back after an in-app click returns to the dashboard", backHomeOk, await js(s.cdp, "location.pathname").catch(() => "?"));
     } finally {
       killChrome(s.chrome);
       await sleep(400);

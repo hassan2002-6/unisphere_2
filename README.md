@@ -17,11 +17,11 @@ audit logs, and a grounded AI assistant.
 | App        | Next.js 16.3 (App Router, TypeScript strict), React 19       |
 | UI         | Tailwind CSS 4.3 + shadcn/ui (radix), custom UniSphere theme |
 | Data       | PostgreSQL (Neon) via Prisma 7.10 (`prisma7.config.ts`)      |
-| Auth       | Clerk 7.9 — one sign-in for 6 roles (University ID or email), provisioned by the coordination office |
+| Auth       | Clerk 7.9 — one sign-in for 5 roles (University ID or email), provisioned by the coordination office |
 | AI         | Provider-agnostic adapter (Groq default) + Postgres-FTS retrieval |
 | Deploy     | Vercel (Hobby) — root directory `apps/web`                   |
 | Lint/format| oxlint + oxfmt (oxc toolchain)                               |
-| Tests      | Vitest — 376 tests (unit + security suite) + 85-check E2E script |
+| Tests      | Vitest — 480 tests (unit + security suite) + 220-check E2E script + two real-browser suites |
 
 ## Repository layout
 
@@ -62,7 +62,7 @@ cd ../.. && bun run dev          # turbo — http://localhost:3000
 ```bash
 bun run lint        # oxlint
 bun run typecheck   # tsc --noEmit across the workspace
-bun run test        # vitest — 509 tests incl. RBAC matrix + guard scan
+bun run test        # vitest — 480 tests incl. RBAC matrix + guard scan
 bun run build       # Next production build (typechecked)
 ```
 
@@ -70,16 +70,25 @@ Domain extras:
 
 ```bash
 cd apps/web
-bun run scripts/test-workflows.ts    # 165-check end-to-end acceptance across every workflow
+bun run scripts/test-workflows.ts    # 220-check end-to-end acceptance across every workflow (live DB)
 bun run scripts/eval-ai.ts           # 38-question AI retrieval eval (needs DATABASE_URL)
 bun run scripts/test-concurrency.ts  # last-GPU race acceptance test (needs DATABASE_URL)
-bun run verify:ui                    # real-browser check: sign-in page + §5 photo policy (student read-only, staff self-service, admin-managed) (needs the app running + CLERK_SECRET_KEY)
+bun run verify:ui                    # real-browser: sign-in page + §5 photo policy (student read-only, staff self-service, admin-managed)
+bun run verify:nav                   # real-browser: every nav item × 5 roles, Back/Forward, Messages To+CC send, import preview→confirm, 390px nav sheet
+python scripts/audit-navigation.py   # static route/link/nav auditor — 0 dead links, 0 nav-invalid entries
 ```
 
+Both `verify:*` suites need the app running (`bun run build && bun run start`) plus
+`CLERK_SECRET_KEY` in `apps/web/.env.local`; they sign in with single-use Clerk
+sign-in tokens and clean up every record they create.
+
 Branding: the official SHU logo lives at `apps/web/public/branding/shu-logo.png`
-(+ `.svg`), sourced from the university's own website — see
-`apps/web/public/branding/README.md` to replace it or fall back to the
-placeholder. Demo accounts for all five roles: `DEMO-LOGIN.md`.
+and the sign-in campus photograph at `apps/web/public/branding/shu-campus.jpg` —
+both sourced from the university's own website, with provenance notes in
+`apps/web/public/branding/README.md` (replace either file, or delete it and the
+built-in fallback — logo placeholder / crimson gradient — returns).
+Demo accounts for all five roles: `DEMO-LOGIN.md`. Full operator guide
+(simple Roman Urdu, every command and route): `docs/ROMAN-URDU-HANDOVER.md`.
 
 ## Modules (FYP-II scope — the deck's list, exactly)
 
@@ -89,11 +98,11 @@ placeholder. Demo accounts for all five roles: `DEMO-LOGIN.md`.
 | Attendance        | `/attendance`, `/faculty/attendance`, `/faculty/attendance/[classId]` | ✅ |
 | Marks & GPA       | `/marks`, `/faculty/marks(+[classId])`                    | ✅ |
 | Student search    | `/faculty/students(+[id])`, `/coordinator/students(+[id])` | ✅ |
-| Messaging         | `/messages` (inbox · sent · compose, every role)          | ✅ |
+| Messaging         | `/messages` (conversation inbox · search · sent) — one send to many **To + CC** recipients, replies, per-part conversation unread counts, `/messages/new` searchable multi-select picker, `/messages/[id]` thread | ✅ |
 | Accounts & sign-in| `/admin/users(+[id])` lifecycle, `/sign-in`, `/forgot-password` | ✅ |
 | Audit log         | `/admin/audit`                                            | ✅ |
 | Timetable + clash | `/timetable`, `/exams`, `/coordinator/clashes`, student clash reports `/clashes` | ✅ |
-| Timetable manager | `/coordinator/timetable` — sessions, courses & sections, faculty assignment | ✅ |
+| Timetable manager | `/coordinator/timetable` — sessions, courses & sections, faculty + **accountable-coordinator assignment**, impact preview, revision history w/ revert; **scoped** per coordinator (`src/lib/timetable-scope.ts`) | ✅ |
 | Exam manager      | `/coordinator/exams` — schedule/move/cancel with clash blocking | ✅ |
 | Forms manager     | `/admin/forms` — add/retire form templates (spec §11)     | ✅ |
 | FYP supervision   | `/fyphead` request desk, `/faculty/fyp` progress notes    | ✅ |
@@ -101,7 +110,7 @@ placeholder. Demo accounts for all five roles: `DEMO-LOGIN.md`.
 | Forms centre      | `/forms`, `/forms/new/[key]`, `/submissions(+detail)`, `/reviews`, `/faculty/reviews` — corrections round-trip, review chains, supporting documents | ✅ |
 | Complaint box     | `/complaints(+new/detail)`, `/faculty/complaints`, `/coordinator/complaints` — routing rules, internal notes, forward/escalate, attachments, SLA badges | ✅ |
 | Assignments       | `/assignments(+detail)`, `/faculty/assignments(+[id])` — deadline, marks, typed uploads, late flags, grading | ✅ |
-| Admin toolkit     | `/admin/data(+import)` CSV import, `/admin/complaints` routing rules, `/admin/knowledge` AI corpus + unanswered triage | ✅ |
+| Admin toolkit     | `/admin/data(+import)` — **CSV/Excel import with preview → confirm and downloadable error reports**, `/admin/departments` **university structure** (departments + programmes the importer validates against), `/admin/complaints` routing rules, `/admin/knowledge` AI corpus + unanswered triage | ✅ |
 | My Profile        | `/profile` — permitted personal details per role (server-enforced field policy), profile history, capabilities | ✅ |
 | Official photographs | Students: administrator-managed only (§5). Staff: self-service. PNG/JPG/WebP, magic-byte checked, stored in Postgres, served via a guarded route | ✅ |
 | Notifications     | `/notifications`, `/admin/broadcast`                      | ✅ |
@@ -116,6 +125,8 @@ All modules above are in scope and implemented (the FYP-I deck had parked attend
 the FYP-II spec brings them in, with GPA computed from published results). The alumni-mentorship
 console is **fully removed** — role enum, DB models and tables, service, nav, routes, seed/KB,
 tooling, tests and the Clerk mentor accounts; it never belonged to the spec's active scope.
+Administrators cannot lock the portal out: the **last active administrator cannot be
+deactivated** (`setAccountActive` guard) and nobody can change their own account status.
 
 **University-ID sign-in.** Accounts are provisioned by the coordination office (no public
 self-signup — `AUTO_PROVISION=false`): the admin creates an account, the holder receives an
