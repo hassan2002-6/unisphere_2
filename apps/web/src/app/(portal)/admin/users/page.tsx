@@ -114,18 +114,23 @@ export default async function AdminUsersPage({
     if (rows.length > 0) {
       const ids = rows.map((r) => r.id);
       const [msgCounts, notifCounts] = await Promise.all([
-        prisma.message.groupBy({
-          by: ["recipientId"],
-          where: { recipientId: { in: ids }, readAt: null },
-          _count: { _all: true },
-        }),
+        prisma.$queryRawUnsafe<{ userId: string; count: number }[]>(
+          `SELECT p."userId", count(*)::int AS count
+             FROM "Message" m
+             JOIN "ConversationParticipant" p ON p."conversationId" = m."conversationId"
+            WHERE m."senderId" <> p."userId"
+              AND (p."lastReadAt" IS NULL OR m."createdAt" > p."lastReadAt")
+              AND p."userId" = ANY($1::text[])
+            GROUP BY p."userId"`,
+          ids,
+        ),
         prisma.notification.groupBy({
           by: ["userId"],
           where: { userId: { in: ids }, readAt: null },
           _count: { _all: true },
         }),
       ]);
-      unreadMessages = new Map(msgCounts.map((r) => [r.recipientId, r._count._all]));
+      unreadMessages = new Map(msgCounts.map((r) => [r.userId, Number(r.count)]));
       unreadNotifications = new Map(notifCounts.map((r) => [r.userId, r._count._all]));
     }
   } catch (loadError) {

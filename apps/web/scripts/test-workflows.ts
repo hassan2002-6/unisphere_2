@@ -21,7 +21,14 @@ import { prisma, type User } from "@unisphere/db";
 import { getStudentAttendance, markAttendance } from "@/server/services/attendance";
 import { createAssessment, enterScores, getFacultyMarksOverview, getStudentMarks, publishResults } from "@/server/services/marks";
 import { searchStudents, getStudentAcademicProfile } from "@/server/services/students";
-import { listInbox, markMessageRead, sendMessage } from "@/server/services/messages";
+import {
+  getConversation,
+  getUnreadMessageCount,
+  listConversations,
+  markConversationRead,
+  replyToConversation,
+  sendMessage,
+} from "@/server/services/messages";
 import { listAudit, recordAudit } from "@/server/services/audit";
 import { listClashReports, reportClash, resolveClashReport } from "@/server/services/clash-reports";
 import {
@@ -74,7 +81,8 @@ const RUN_STARTED = new Date();
 const TEST_DATE = "2025-05-05"; // far outside seeded sessions
 const cleanup = {
   clashReportIds: [] as string[],
-  messageIds: [] as string[],
+    messageIds: [] as string[],
+    conversationIds: [] as string[],
   assessmentIds: [] as string[],
   classIdsToUnpublish: [] as string[],
   attendanceClassIds: [] as string[],
@@ -268,28 +276,84 @@ async function main() {
     );
   }
 
-  // ── 4. Messaging ──────────────────────────────────────────────────────────
-  console.log("\n4. Student → faculty message round-trip");
+  // ── 4. Messaging: one send → many recipients (§9, §19-5..8) ──────────────
+  console.log("\n4. Multi-recipient message (To + CC), replies, unread counts");
   const sent = await sendMessage(student, {
-    recipientId: faculty.id,
+    toIds: [faculty.id],
+    // faculty.id is also in CC and the sender is in CC — both must be handled:
+    // CC∩To collapses to TO, and the sender is never a recipient of their own message.
+    ccIds: [coordinator.id, fyphead.id, faculty.id, student.id],
     subject: "Workflow test — quiz recheck",
     body: "Sir, could we recheck question 3 of the workflow test quiz? Thank you.",
   });
-  cleanup.messageIds.push(sent.id);
-  ok("message created", sent.id.length > 0);
+  ok("one send created exactly one conversation", sent.conversationId.length > 0);
+  ok("delivered counts match the intended recipients", sent.to === 1 && sent.cc === 2, `to=${sent.to} cc=${sent.cc}`);
 
-  const inbox = await listInbox(faculty, { take: 20 });
-  const got = inbox.find((m) => m.id === sent.id);
-  ok("faculty inbox contains the message", !!got);
-  if (got) {
-    const wasUnread = got.readAt === null;
-    await markMessageRead(faculty, got.id);
-    const reread = await prisma.message.findUniqueOrThrow({ where: { id: got.id } });
-    ok("mark-as-read persists", wasUnread && reread.readAt !== null);
+  const conv = await prisma.conversation.findUniqueOrThrow({
+    where: { id: sent.conversationId },
+    include: { participants: true, messages: true },
+  });
+  cleanup.conversationIds.push(conv.id);
+  const audienceById = new Map(conv.participants.map((p) => [p.userId, p.audience]));
+  ok("faculty stored as TO", audienceById.get(faculty.id) === "TO");
+  ok("coordinator + FYP head stored as CC", audienceById.get(coordinator.id) === "CC" && audienceById.get(fyphead.id) === "CC");
+  ok("no duplicate participant rows (CC∩To collapsed, sender dropped)", conv.participants.length === 3, `${conv.participants.length} rows`);
+  ok("sender is not a participant of their own message", !audienceById.has(student.id));
+  ok(
+    "subject + body preserved in the conversation",
+    conv.subject === "Workflow test — quiz recheck" && (conv.messages[0]?.body ?? "").includes("recheck question 3"),
+  );
+
+  // Every intended recipient sees it, with exactly one unread message.
+  for (const [party, label] of [
+    [faculty, "faculty"],
+    [coordinator, "coordinator"],
+    [fyphead, "fyp head"],
+  ] as const) {
+    const list = await listConversations(party, { take: 60 });
+    const row = list.find((c) => c.id === conv.id);
+    ok(`${label} sees the conversation with 1 unread`, !!row && row.unreadCount === 1, `unread=${row?.unreadCount ?? "n/a"}`);
   }
+  ok("unread message count reflects the delivery", (await getUnreadMessageCount(faculty)) >= 1);
+  ok(
+    "sender sees it in Sent (author of the conversation)",
+    (await listConversations(student, { take: 60 })).some((c) => c.id === conv.id && c.iAmAuthor),
+  );
 
+  // Privacy: nobody outside the conversation can read it.
+  ok("an unrelated student cannot open the conversation", (await getConversation(student2, conv.id)) === null);
+
+  // Reply from a CC recipient — visible to every party of the conversation.
+  const reply = await replyToConversation(coordinator, conv.id, "Checked — question 3 will be re-marked in the workflow test.");
+  cleanup.messageIds.push(reply.id);
+  const asFaculty = await getConversation(faculty, conv.id);
+  const asStudent = await getConversation(student, conv.id);
+  ok("reply reaches every party (2 messages in the thread)", (asFaculty?.messages.length ?? 0) === 2 && (asStudent?.messages.length ?? 0) === 2);
+  ok("an unrelated student still cannot read the thread", (await getConversation(student2, conv.id)) === null);
+  ok(
+    "the sender (author, not participant) also keeps access to the thread",
+    (await getConversation(student, conv.id)) !== null && asStudent !== null,
+  );
+
+  // Read receipts.
+  await markConversationRead(faculty, conv.id);
+  ok(
+    "marking the conversation read clears that party's unread count",
+    !(await listConversations(faculty, { take: 60 })).some((c) => c.id === conv.id && c.unreadCount > 0),
+  );
+
+  // Policy denials (§9 validation).
   await expectThrow("messaging yourself is rejected", async () =>
-    sendMessage(student, { recipientId: student.id, subject: "x", body: "self message attempt" }),
+    sendMessage(student, { toIds: [student.id], body: "self message attempt" }),
+  );
+  await expectThrow("an empty To list is rejected", async () =>
+    sendMessage(student, { toIds: [], ccIds: [faculty.id], body: "nobody in To" }),
+  );
+  await expectThrow("a recipient outside your permitted directory is rejected", async () =>
+    sendMessage(student, { toIds: [student2.id], body: "peer-to-peer is not on this student's directory" }),
+  );
+  await expectThrow("replying in someone else's conversation is rejected", async () =>
+    replyToConversation(student2, conv.id, "intrusion attempt"),
   );
 
   // ── 5. Admin role change + audit ──────────────────────────────────────────
@@ -1314,6 +1378,7 @@ async function main() {
       await prisma.assessment.deleteMany({ where: { id: { in: cleanup.assessmentIds } } })
     ).count,
     messages: (await prisma.message.deleteMany({ where: { id: { in: cleanup.messageIds } } })).count,
+    conversations: (await prisma.conversation.deleteMany({ where: { id: { in: cleanup.conversationIds } } })).count,
     clashes: (await prisma.clashReport.deleteMany({ where: { id: { in: cleanup.clashReportIds } } })).count,
     slots: (await prisma.timetableSlot.deleteMany({ where: { id: { in: cleanup.slotIds } } })).count,
     fyp: (await prisma.fypApplication.deleteMany({ where: { id: { in: cleanup.fypIds } } })).count,

@@ -1,38 +1,20 @@
 import Link from "next/link";
-import { Fragment } from "react";
-import { ChevronDown, ChevronUp, Inbox, Mail, MailPlus, PenSquare, Send } from "lucide-react";
+import { Inbox, Mail, MailPlus, PenSquare, Send, Users } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { ROLE_LABELS } from "@/lib/rbac";
-import {
-  getRecipients,
-  getUnreadMessageCount,
-  listInbox,
-  listSent,
-} from "@/server/services/messages";
+import { getUnreadMessageCount, listConversations } from "@/server/services/messages";
 import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
 import { EmptyState } from "@/components/empty-state";
-import { SubmitButton } from "@/components/submit-button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { markReadAction, sendMessageAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
-type View = "inbox" | "sent" | "compose";
+type View = "inbox" | "sent";
 
 function snippet(body: string): string {
   const flat = body.replace(/\s+/g, " ").trim();
@@ -49,43 +31,64 @@ function formatTime(date: Date): string {
   });
 }
 
+function participantSummary(names: string[], ccCount: number): string {
+  const shown = names.slice(0, 3).join(", ");
+  const extra = names.length - 3;
+  return `${shown}${extra > 0 ? ` +${extra} more` : ""}${ccCount > 0 ? ` · ${ccCount} CC` : ""}`;
+}
+
+/**
+ * §9 messages — conversation list. Inbox = conversations delivered to me (TO
+ * or CC); Sent = conversations I have written in. Each row shows the whole
+ * recipient set, the latest message and my unread count.
+ */
 export default async function MessagesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ view?: string; open?: string; error?: string; sent?: string }>;
+  searchParams: Promise<{ view?: string; q?: string }>;
 }) {
   const user = await requireUser();
-  const { view, open, error, sent } = await searchParams;
-
-  const activeView: View = view === "sent" ? "sent" : view === "compose" ? "compose" : "inbox";
+  const { view, q } = await searchParams;
+  const activeView: View = view === "sent" ? "sent" : "inbox";
+  const query = (q ?? "").trim().toLowerCase();
 
   let unreadCount = 0;
-  let inbox: Awaited<ReturnType<typeof listInbox>> = [];
-  let sentMessages: Awaited<ReturnType<typeof listSent>> = [];
-  let recipients: Awaited<ReturnType<typeof getRecipients>> = [];
+  let conversations: Awaited<ReturnType<typeof listConversations>> = [];
   let dbError = false;
 
   try {
-    unreadCount = await getUnreadMessageCount(user);
-    if (activeView === "inbox") inbox = await listInbox(user, { take: 40 });
-    else if (activeView === "sent") sentMessages = await listSent(user, { take: 40 });
-    else recipients = await getRecipients(user);
+    [unreadCount, conversations] = await Promise.all([getUnreadMessageCount(user), listConversations(user, { take: 60 })]);
   } catch (loadError) {
     console.error("messages load failed:", loadError);
     dbError = true;
   }
+
+  const visible = conversations
+    .filter((c) => (activeView === "inbox" ? c.iAmParticipant : c.iAmAuthor))
+    .filter((c) => {
+      if (!query) return true;
+      const haystack = [
+        c.subject ?? "",
+        ...c.participants.map((p) => p.name),
+        c.lastMessage?.body ?? "",
+        c.lastMessage?.senderName ?? "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(query);
+    });
 
   return (
     <>
       <PageHeader
         icon={Mail}
         title="Messages"
-        description="Private messages between you and others in the portal — recipients are limited to your courses and role."
+        description="Private conversations with your permitted contacts — send one message to several recipients (To/CC); everyone in the conversation sees the replies."
         actions={
-          <Button asChild variant={activeView === "compose" ? "secondary" : "default"}>
-            <Link href="/messages?view=compose">
+          <Button asChild>
+            <Link href="/messages/new">
               <PenSquare className="h-4 w-4" />
-              Compose
+              New message
             </Link>
           </Button>
         }
@@ -116,266 +119,120 @@ export default async function MessagesPage({
                 Sent
               </Link>
             </Button>
-            <Button asChild variant={activeView === "compose" ? "default" : "outline"} size="sm">
-              <Link href="/messages?view=compose">
-                <PenSquare className="h-4 w-4" />
-                Compose
-              </Link>
-            </Button>
+            <form action="/messages" method="get" className="ml-auto flex w-full max-w-xs items-center gap-2">
+              <input type="hidden" name="view" value={activeView} />
+              <Input name="q" defaultValue={q ?? ""} placeholder="Search conversations…" aria-label="Search conversations" />
+              <Button type="submit" variant="outline" size="sm">
+                Search
+              </Button>
+            </form>
           </nav>
 
-          {error ? (
-            <Alert variant="destructive">
-              <AlertTitle>Message not sent</AlertTitle>
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          ) : null}
-          {sent ? (
-            <Alert variant="success">
-              <AlertTitle>Message sent</AlertTitle>
-              <AlertDescription>
-                It&apos;s in the recipient&apos;s inbox now — track it any time under Sent.
-              </AlertDescription>
-            </Alert>
-          ) : null}
-
-          <div className="max-w-sm">
+          <div className="grid max-w-3xl gap-4 sm:grid-cols-2">
             <StatCard
               label="Unread messages"
               value={unreadCount}
-              hint={unreadCount > 0 ? "Open one and mark it read" : "You're all caught up"}
+              hint={unreadCount > 0 ? "Open a conversation to mark it read" : "You're all caught up"}
               icon={Inbox}
               tone={unreadCount > 0 ? "primary" : "success"}
             />
+            <StatCard
+              label="Conversations"
+              value={conversations.length}
+              hint="Threads you take part in or started"
+              icon={Users}
+              tone="default"
+            />
           </div>
 
-          {activeView === "inbox" ? (
-            inbox.length === 0 ? (
-              <EmptyState
-                icon={Inbox}
-                title="Inbox empty"
-                description="Messages from faculty, coordinators and other portal users land here."
-                action={
-                  <Button asChild>
-                    <Link href="/messages?view=compose">
-                      <PenSquare className="h-4 w-4" />
-                      Compose a message
-                    </Link>
-                  </Button>
-                }
-              />
-            ) : (
-              <Card className="gap-0 overflow-hidden py-0">
-                <CardContent className="p-0">
-                  <Table>
-                    <TableHeader>
-                      <TableRow className="bg-muted/50 hover:bg-muted/50">
-                        <TableHead className="pl-5">From</TableHead>
-                        <TableHead>Subject</TableHead>
-                        <TableHead>Received</TableHead>
-                        <TableHead className="pr-5 text-right">
-                          <span className="sr-only">Open</span>
-                        </TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {inbox.map((m) => {
-                        const isOpen = open === m.id;
-                        const unread = !m.readAt;
-                        return (
-                          <Fragment key={m.id}>
-                            <TableRow className={isOpen ? "bg-muted/40 hover:bg-muted/40" : undefined}>
-                              <TableCell className="pl-5">
-                                <div className="flex items-center gap-2.5">
-                                  {unread ? (
-                                    <span
-                                      aria-label="Unread"
-                                      className="h-2 w-2 shrink-0 rounded-full bg-primary"
-                                    />
-                                  ) : (
-                                    <span aria-hidden className="h-2 w-2 shrink-0" />
-                                  )}
-                                  <div className="min-w-0">
-                                    <p className="font-medium">{m.sender.name}</p>
-                                    <p className="text-xs text-muted-foreground">
-                                      {ROLE_LABELS[m.sender.role]}
-                                    </p>
-                                  </div>
-                                </div>
-                              </TableCell>
-                              <TableCell className="max-w-md whitespace-normal">
-                                <Link
-                                  href={isOpen ? "/messages?view=inbox" : `/messages?view=inbox&open=${m.id}`}
-                                  className="font-medium hover:underline"
-                                >
-                                  {m.subject ?? "(No subject)"}
+          {visible.length === 0 ? (
+            <EmptyState
+              icon={activeView === "inbox" ? Inbox : Send}
+              title={query ? `No conversations match “${q}”` : activeView === "inbox" ? "Inbox empty" : "Nothing sent yet"}
+              description={
+                activeView === "inbox"
+                  ? "Messages from faculty, coordinators and other portal users land here — with CC copies clearly marked."
+                  : "Conversations you start or reply in are listed here with every recipient."
+              }
+              action={
+                <Button asChild>
+                  <Link href="/messages/new">
+                    <MailPlus className="h-4 w-4" />
+                    Compose a message
+                  </Link>
+                </Button>
+              }
+            />
+          ) : (
+            <Card className="gap-0 overflow-hidden py-0">
+              <CardContent className="p-0">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/50 hover:bg-muted/50">
+                      <TableHead className="pl-5">{activeView === "inbox" ? "Conversation" : "You wrote to"}</TableHead>
+                      <TableHead>Latest message</TableHead>
+                      <TableHead className="pr-5 text-right">Activity</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {visible.map((c) => {
+                      const unread = c.unreadCount > 0;
+                      const others = c.participants.filter((p) => p.id !== user.id);
+                      const ccCount = c.participants.filter((p) => p.audience === "CC").length;
+                      return (
+                        <TableRow key={c.id}>
+                          <TableCell className="max-w-sm pl-5 whitespace-normal">
+                            <div className="flex items-start gap-2.5">
+                              {unread ? (
+                                <span aria-label="Unread" className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary" />
+                              ) : (
+                                <span aria-hidden className="mt-1.5 h-2 w-2 shrink-0" />
+                              )}
+                              <div className="min-w-0">
+                                <Link href={`/messages/${c.id}`} className="font-medium hover:underline">
+                                  {c.subject ?? "(No subject)"}
                                 </Link>
-                                {!isOpen ? (
-                                  <p className="mt-0.5 text-xs text-muted-foreground">{snippet(m.body)}</p>
+                                <p className="mt-0.5 text-xs text-muted-foreground">
+                                  {participantSummary(
+                                    others.map((p) => p.name),
+                                    ccCount,
+                                  )}
+                                </p>
+                                {c.mine ? (
+                                  <Badge variant="outline" className="mt-1 text-[10px]">
+                                    Started by you
+                                  </Badge>
                                 ) : null}
-                              </TableCell>
-                              <TableCell className="text-xs text-muted-foreground tabular-nums">
-                                {formatTime(m.createdAt)}
-                              </TableCell>
-                              <TableCell className="pr-5 text-right">
-                                <Button asChild variant="ghost" size="sm">
-                                  <Link
-                                    href={isOpen ? "/messages?view=inbox" : `/messages?view=inbox&open=${m.id}`}
-                                  >
-                                    {isOpen ? (
-                                      <ChevronUp className="h-4 w-4" />
-                                    ) : (
-                                      <ChevronDown className="h-4 w-4" />
-                                    )}
-                                    {isOpen ? "Close" : "Open"}
-                                  </Link>
-                                </Button>
-                              </TableCell>
-                            </TableRow>
-                            {isOpen ? (
-                              <TableRow className="bg-muted/30 hover:bg-muted/30">
-                                <TableCell colSpan={4} className="whitespace-normal">
-                                  <div className="space-y-3 border-l-4 border-l-primary py-1 pl-4">
-                                    <p className="max-w-3xl text-sm leading-6 whitespace-pre-wrap">{m.body}</p>
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      {unread ? (
-                                        <form action={markReadAction}>
-                                          <input type="hidden" name="id" value={m.id} />
-                                          <SubmitButton size="sm" variant="secondary" pendingLabel="Marking…">
-                                            Mark as read
-                                          </SubmitButton>
-                                        </form>
-                                      ) : (
-                                        <Badge variant="outline">Read</Badge>
-                                      )}
-                                      <Button asChild variant="ghost" size="sm">
-                                        <Link href="/messages?view=inbox">Close</Link>
-                                      </Button>
-                                    </div>
-                                  </div>
-                                </TableCell>
-                              </TableRow>
-                            ) : null}
-                          </Fragment>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </CardContent>
-              </Card>
-            )
-          ) : null}
-
-          {activeView === "sent" ? (
-            sentMessages.length === 0 ? (
-              <EmptyState
-                icon={Send}
-                title="Nothing sent yet"
-                description="Messages you send appear here with the recipient and a preview."
-                action={
-                  <Button asChild>
-                    <Link href="/messages?view=compose">
-                      <PenSquare className="h-4 w-4" />
-                      Compose a message
-                    </Link>
-                  </Button>
-                }
-              />
-            ) : (
-              <Card className="gap-0 overflow-hidden py-0">
-                <CardContent className="p-0">
-                  <Table>
-                    <TableHeader>
-                      <TableRow className="bg-muted/50 hover:bg-muted/50">
-                        <TableHead className="pl-5">To</TableHead>
-                        <TableHead>Subject</TableHead>
-                        <TableHead className="pr-5">Sent</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {sentMessages.map((m) => (
-                        <TableRow key={m.id}>
-                          <TableCell className="pl-5">
-                            <p className="font-medium">{m.recipient.name}</p>
-                            <p className="text-xs text-muted-foreground">{ROLE_LABELS[m.recipient.role]}</p>
+                              </div>
+                            </div>
                           </TableCell>
                           <TableCell className="max-w-md whitespace-normal">
-                            <p className="font-medium">{m.subject ?? "(No subject)"}</p>
-                            <p className="mt-0.5 text-xs text-muted-foreground">{snippet(m.body)}</p>
+                            <p className="text-[13px]">
+                              <span className="font-medium">{c.lastMessage?.senderId === user.id ? "You" : c.lastMessage?.senderName}</span>
+                              <span className="text-muted-foreground"> · {snippet(c.lastMessage?.body ?? "")}</span>
+                            </p>
+                            {unread ? (
+                              <Badge variant="secondary" className="mt-1 tabular-nums">
+                                {c.unreadCount} unread
+                              </Badge>
+                            ) : null}
                           </TableCell>
-                          <TableCell className="pr-5 text-xs text-muted-foreground tabular-nums">
-                            {formatTime(m.createdAt)}
+                          <TableCell className="pr-5 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+                            {formatTime(c.lastMessageAt)}
+                            <div className="mt-1">
+                              <Button asChild variant="ghost" size="sm">
+                                <Link href={`/messages/${c.id}`}>Open</Link>
+                              </Button>
+                            </div>
                           </TableCell>
                         </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </CardContent>
-              </Card>
-            )
-          ) : null}
-
-          {activeView === "compose" ? (
-            recipients.length === 0 ? (
-              <EmptyState
-                icon={MailPlus}
-                title="No contacts to message yet"
-                description="Your recipient list is derived from your role, courses and mentees — once that setup exists, contacts will appear here."
-              />
-            ) : (
-              <Card className="max-w-2xl">
-                <CardHeader className="py-4">
-                  <CardTitle className="text-sm font-semibold">New message</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <form action={sendMessageAction} className="grid gap-4">
-                    <div className="grid gap-2">
-                      <Label htmlFor="recipientId">
-                        Recipient <span className="text-destructive" aria-hidden>*</span>
-                      </Label>
-                      <Select name="recipientId">
-                        <SelectTrigger id="recipientId" className="w-full">
-                          <SelectValue placeholder="Pick a recipient" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {recipients.map((r) => (
-                            <SelectItem key={r.id} value={r.id}>
-                              {r.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="grid gap-2">
-                      <Label htmlFor="subject">
-                        Subject{" "}
-                        <span className="text-xs font-normal text-muted-foreground">(optional)</span>
-                      </Label>
-                      <Input id="subject" name="subject" placeholder="What is this about?" maxLength={120} />
-                    </div>
-                    <div className="grid gap-2">
-                      <Label htmlFor="body">
-                        Message <span className="text-destructive" aria-hidden>*</span>
-                      </Label>
-                      <Textarea
-                        id="body"
-                        name="body"
-                        placeholder="Write your message…"
-                        required
-                        minLength={2}
-                        maxLength={4000}
-                        rows={6}
-                      />
-                    </div>
-                    <SubmitButton className="w-fit" pendingLabel="Sending…">
-                      <Send className="h-4 w-4" />
-                      Send message
-                    </SubmitButton>
-                  </form>
-                </CardContent>
-              </Card>
-            )
-          ) : null}
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          )}
         </>
       )}
     </>

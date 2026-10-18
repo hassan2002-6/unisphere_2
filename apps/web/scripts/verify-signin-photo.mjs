@@ -414,7 +414,7 @@ async function main() {
     check("success message shown after removal", removedText.includes("Profile photo removed"));
     check("default initials avatar returns", (await js(cdp, "document.querySelectorAll('img[src*=\"/api/users/\"]').length")) === 0);
     if (uid) {
-      const status = await js(cdp, `fetch('/api/users/${uid}/photo').then((r) => r.status)`);
+      const status = await js(cdp, `fetch('/api/users/${uid}/photo?cb=' + Date.now(), { cache: 'no-store' }).then((r) => r.status)`);
       check("stored bytes are gone (photo route now 404s)", status === 404, `HTTP ${status}`);
     }
     await shot(cdp, "profile-photo-removed.png");
@@ -445,7 +445,7 @@ async function main() {
       if (t.includes("Not completed")) break;
     }
     check("admin upload of the student's photo succeeds", uploaded);
-    const photoStatus = await js(cdp, `fetch('/api/users/${student.id}/photo').then((r) => r.status)`);
+    const photoStatus = await js(cdp, `fetch('/api/users/${student.id}/photo?cb=' + Date.now(), { cache: 'no-store' }).then((r) => r.status)`);
     check("student's photo is now served from the guarded route", photoStatus === 200, `HTTP ${photoStatus}`);
     check(
       "database holds the new photograph",
@@ -481,7 +481,7 @@ async function main() {
       if (t.includes("Not completed")) break;
     }
     check("admin removal succeeds", removed);
-    const goneStatus = await js(cdp, `fetch('/api/users/${student.id}/photo').then((r) => r.status)`);
+    const goneStatus = await js(cdp, `fetch('/api/users/${student.id}/photo?cb=' + Date.now(), { cache: 'no-store' }).then((r) => r.status)`);
     check("stored student photo bytes are gone (404)", goneStatus === 404, `HTTP ${goneStatus}`);
     check(
       "database no longer holds a student photograph",

@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { SignOutButton } from "@clerk/nextjs";
-import { Bell, GraduationCap, LogOut, Menu } from "lucide-react";
+import { Bell, GraduationCap, LogOut, Mail, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { NAV_BY_ROLE, navItemForPath, pageTitleFor } from "@/lib/nav";
@@ -100,10 +100,12 @@ function NavLinks({
 export function PortalShell({
   user,
   unreadCount,
+  unreadMessages,
   children,
 }: {
   user: ShellUser;
   unreadCount: number;
+  unreadMessages: number;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -118,6 +120,19 @@ export function PortalShell({
         {unreadCount > 0 ? (
           <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none text-white ring-2 ring-card">
             {unreadCount > 99 ? "99+" : unreadCount}
+          </span>
+        ) : null}
+      </Link>
+    </Button>
+  );
+
+  const mailBadge = (
+    <Button variant="ghost" size="icon" aria-label={`Messages${unreadMessages ? ` (${unreadMessages} unread)` : ""}`} asChild>
+      <Link href="/messages" className="relative">
+        <Mail className="h-4 w-4" />
+        {unreadMessages > 0 ? (
+          <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-none text-white ring-2 ring-card">
+            {unreadMessages > 99 ? "99+" : unreadMessages}
           </span>
         ) : null}
       </Link>
@@ -173,6 +188,7 @@ export function PortalShell({
 
           <div className="flex items-center gap-2">
             <ThemeToggle />
+            {mailBadge}
             {bell}
             <div className="mx-1 hidden h-8 w-px bg-border sm:block" />
             {/* User block — avatar (photo or crimson initials) + name/role (prototype topbar) */}

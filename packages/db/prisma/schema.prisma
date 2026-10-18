@@ -157,7 +157,8 @@ model User {
   courseResults          CourseResult[]          @relation("ResultStudent")
   resultsPublished       CourseResult[]          @relation("ResultPublisher")
   messagesSent           Message[]               @relation("MessageSender")
-  messagesReceived       Message[]               @relation("MessageRecipient")
+  conversationsCreated      Conversation[]            @relation("ConversationCreator")
+  conversationParticipations ConversationParticipant[] @relation("ConversationParticipant")
   enrollments            Enrollment[]            @relation("EnrollmentStudent")
   auditLogs              AuditLog[]              @relation("AuditActor")
   clashReports           ClashReport[]           @relation("ClashReporter")
@@ -817,18 +818,48 @@ model CourseResult {
 }
 
 // ── Internal messaging ───────────────────────────────────────────────────
-model Message {
-  id          String   @id @default(cuid())
-  senderId    String
-  recipientId String
-  subject     String?
-  body        String
-  readAt      DateTime?
-  createdAt   DateTime @default(now())
-  sender      User     @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
-  recipient   User     @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+// ── Messaging: To/CC conversations (§9) ──────────────────────────────────
+enum MessageAudience {
+  TO
+  CC
+}
 
-  @@index([recipientId, readAt])
+model Conversation {
+  id            String    @id @default(cuid())
+  subject       String?
+  createdById   String
+  createdAt     DateTime  @default(now())
+  lastMessageAt DateTime  @default(now())
+  createdBy     User      @relation("ConversationCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  participants  ConversationParticipant[]
+  messages      Message[]
+
+  @@index([lastMessageAt])
+}
+
+model ConversationParticipant {
+  id             String          @id @default(cuid())
+  conversationId String
+  userId         String
+  audience       MessageAudience @default(TO)
+  lastReadAt     DateTime?
+  conversation   Conversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user           User            @relation("ConversationParticipant", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  senderId       String
+  body           String
+  createdAt      DateTime     @default(now())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender         User         @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
   @@index([senderId])
 }
 
