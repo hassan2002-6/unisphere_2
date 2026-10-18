@@ -382,35 +382,54 @@ async function main() {
       const atNew = await js(s.cdp, "location.pathname");
       check("New message opens the composer", atNew === "/messages/new", atNew);
 
-      const candidates = await js(s.cdp, `document.querySelectorAll('button[type="button"]').length`);
-      check("the multi-select picker renders candidates", candidates >= 2, `${candidates} buttons`);
-      // Add the first two candidates: one via To, one via CC.
-      await js(
-        s.cdp,
-        `(() => {
-          const rows = [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'To');
-          rows[0]?.closest('li,div.group,div')?.parentElement?.querySelectorAll('button');
-          rows[0]?.click();
-          const ccs = [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'CC' && !b.disabled);
-          ccs[0]?.click();
-          return true;
-        })()`,
-      );
-      const picked = await js(s.cdp, `[...document.querySelectorAll('input[type=hidden]')].map((i) => i.name)`);
-      check(
-        "the chosen people become hidden To/CC form fields",
-        picked.includes("to") && picked.includes("cc"),
-        picked.join(","),
-      );
+      // The composer hydrates after the RSC payload streams in — wait for real interactivity.
+      let pickerReady = false;
+      for (let i = 0; i < 80; i++) {
+        await sleep(300);
+        pickerReady = await js(s.cdp, `[...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'To').length >= 2`);
+        if (pickerReady) break;
+      }
+      check("the multi-select picker renders candidates", pickerReady === true);
+
+      // Real user behaviour: pick one To recipient, wait for the state to settle, then a
+      // *different* candidate for CC (the picker disables the same person's other button).
+      await js(s.cdp, `(() => { [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'To')?.click(); return true; })()`);
+      let toOk = false;
+      for (let i = 0; i < 40; i++) {
+        await sleep(250);
+        toOk = await js(s.cdp, `!!document.querySelector('input[type=hidden][name="to"]')`);
+        if (toOk) break;
+      }
+      check("choosing a To recipient records the hidden form field", toOk === true);
+      await js(s.cdp, `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'CC' && !x.disabled); b?.click(); return true; })()`);
+      let ccOk = false;
+      for (let i = 0; i < 40; i++) {
+        await sleep(250);
+        ccOk = await js(s.cdp, `document.querySelectorAll('input[type=hidden][name="cc"]').length === 1`);
+        if (ccOk) break;
+      }
+      check("choosing a CC recipient records the hidden form field (one, not duplicated)", ccOk === true);
+
       // Real typing via CDP — value-setting does not survive React 19's input tracking.
       await js(s.cdp, `document.querySelector('#subject').focus(), true`);
       await s.cdp.send("Input.insertText", { text: `Nav verify ${marker}` });
       await js(s.cdp, `document.querySelector('textarea[name="body"]').focus(), true`);
       await s.cdp.send("Input.insertText", { text: "Automated navigation-flow check. Ignore." });
-      await sleep(250);
-      await js(s.cdp, `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Send message')); b?.click(); return true; })()`);
-      const threadPath = await waitPathStarts(s.cdp, "/messages/", 160);
-      check("sending lands on the conversation thread", threadPath.startsWith("/messages/") && threadPath !== "/messages/new", threadPath);
+      await sleep(300);
+      check(
+        "the composer holds the typed subject and body",
+        (await js(s.cdp, `document.querySelector('#subject').value.includes("Nav verify") && document.querySelector('textarea[name="body"]').value.length > 10`)) === true,
+      );
+      await js(s.cdp, `(() => { [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Send message'))?.click(); return true; })()`);
+      let threadPath = await waitPathStarts(s.cdp, "/messages/", 100);
+      if (threadPath === "/messages/new") {
+        // A click that landed mid-render can be swallowed — a real user would simply press again.
+        console.log("  retry  send");
+        await js(s.cdp, `(() => { [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Send message'))?.click(); return true; })()`);
+        threadPath = await waitPathStarts(s.cdp, "/messages/", 160);
+      }
+      const sentCount = await js(s.cdp, "new URLSearchParams(location.search).get('sent')");
+      check("sending lands on the conversation thread with the delivery count", threadPath.startsWith("/messages/") && threadPath !== "/messages/new" && sentCount === "2", `${threadPath}?sent=${sentCount}`);
       const threadText = await js(s.cdp, "document.body.innerText");
       const threadUpper = threadText.toUpperCase();
       check(
