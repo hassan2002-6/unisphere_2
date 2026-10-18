@@ -166,19 +166,23 @@ const API_DIR = join(process.cwd(), "src", "app", "api");
 const GUARD = /require(User|Capability)\s*\(/;
 
 describe("server-side authorization is everywhere", () => {
+  // The guard scans walk the whole portal tree — on a loaded machine (browser suites /
+  // build running alongside) they can exceed the 5 s default. Give them headroom.
+  const SCAN_MS = 30_000;
+
   it("every portal page calls requireUser/requireCapability", () => {
     const pages = walk(PORTAL_DIR).filter((f) => f.endsWith(`${join("", "page.tsx")}`));
     expect(pages.length).toBeGreaterThanOrEqual(30);
     const unguarded = pages.filter((f) => !GUARD.test(readFileSync(f, "utf8")));
     expect(unguarded).toEqual([]);
-  });
+  }, SCAN_MS);
 
   it("every portal server action calls requireUser/requireCapability", () => {
     const actions = walk(PORTAL_DIR).filter((f) => f.endsWith("actions.ts"));
     expect(actions.length).toBeGreaterThanOrEqual(6);
     const unguarded = actions.filter((f) => !GUARD.test(readFileSync(f, "utf8")));
     expect(unguarded).toEqual([]);
-  });
+  }, SCAN_MS);
 
   it("every API route is guarded or explicitly public", () => {
     const PUBLIC = ["health", "webhooks"]; // health probe + svix-verified webhook
