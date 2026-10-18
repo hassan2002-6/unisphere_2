@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import type { User } from "@unisphere/db";
 import { can } from "@/lib/rbac";
+import { hasWideTimetableScope, mayAssignCoordinator, mayCreateClassIn, mayManageClass, scopeDescription } from "@/lib/timetable-scope";
 import { detectExamClashes, detectSlotClashes, type Clash, type ExamLike, type SlotLike } from "@/server/clash";
 import { getClassesFor, getClashReport, minToLabel } from "./schedule";
 import { ServiceError } from "./forms";
@@ -55,6 +56,7 @@ async function listManagerClasses() {
     orderBy: [{ semester: "asc" }, { courseCode: "asc" }, { section: "asc" }],
     include: {
       faculty: { select: { id: true, name: true, employeeId: true } },
+      coordinator: { select: { id: true, name: true, employeeId: true } },
       slots: { orderBy: [{ day: "asc" }, { startMin: "asc" }] },
       _count: { select: { enrollments: true } },
     },
@@ -90,19 +92,40 @@ function toSlotLikes(
   );
 }
 
-export async function getTimetableManagerData(): Promise<{
+export async function getTimetableManagerData(user: User): Promise<{
   classes: ManagerClass[];
   clashes: Clash[];
   rooms: string[];
   faculty: Awaited<ReturnType<typeof listFacultyOptions>>;
+  coordinators: { id: string; name: string; employeeId: string | null }[];
+  scope: { wide: boolean; description: string; visibleClasses: number; totalClasses: number };
 }> {
-  const classes = await listManagerClasses();
+  const all = await listManagerClasses();
   const faculty = await listFacultyOptions();
 
+  const classes = all.filter((c) => mayManageClass(user, { department: c.department, coordinatorId: c.coordinatorId }));
   const report = await getClashReport();
   const rooms = [...new Set(classes.flatMap((c) => c.slots.map((s) => s.room)).filter((r): r is string => Boolean(r)))].sort();
 
-  return { classes, clashes: report.active, rooms, faculty };
+  const coordinators = await prisma.user.findMany({
+    where: { role: "COORDINATOR", isActive: true },
+    select: { id: true, name: true, employeeId: true },
+    orderBy: { name: "asc" },
+  });
+
+  return {
+    classes,
+    clashes: report.active,
+    rooms,
+    faculty,
+    coordinators,
+    scope: {
+      wide: hasWideTimetableScope(user),
+      description: scopeDescription(user),
+      visibleClasses: classes.length,
+      totalClasses: all.length,
+    },
+  };
 }
 
 // ── Revisions (goal §11): snapshots, labels, notices, alternatives ───────
@@ -351,6 +374,27 @@ function assertTimetableManager(user: User) {
   }
 }
 
+/** §19-10: coordinators only touch sections inside their assigned scope. */
+function assertClassScope(user: User, cls: { department: string; coordinatorId: string | null }) {
+  if (!mayManageClass(user, cls)) {
+    throw new ServiceError(
+      "forbidden",
+      `“${cls.department}” is outside your timetable scope — a coordinator can only manage their own department's sections (or sections assigned to them).`,
+      403,
+    );
+  }
+}
+
+function assertNewClassScope(user: User, department: string) {
+  if (!mayCreateClassIn(user, department)) {
+    throw new ServiceError(
+      "forbidden",
+      `You cannot create sections for “${department}” — a coordinator can only create sections in their own department.`,
+      403,
+    );
+  }
+}
+
 export async function saveSlot(user: User, input: SaveSlotInput, note?: string | null) {
   assertTimetableManager(user);
   const { day } = assertSlotInput(input);
@@ -360,6 +404,7 @@ export async function saveSlot(user: User, input: SaveSlotInput, note?: string |
     include: { faculty: { select: { id: true, name: true } }, slots: true },
   });
   if (!cls) throw new ServiceError("not_found", "Class not found", 404);
+  assertClassScope(user, cls);
 
   if (input.id) {
     const existing = cls.slots.find((s) => s.id === input.id);
@@ -475,6 +520,7 @@ export async function deleteSlot(user: User, id: string, note?: string | null) {
   if (!slot) throw new ServiceError("not_found", "Session not found", 404);
 
   const cls = slot.class;
+  assertClassScope(user, cls);
 
   await prisma.$transaction(async (tx) => {
     const before = sortRevisionSlots(
@@ -582,6 +628,7 @@ export async function previewSlotChange(user: User, proposed: SaveSlotInput): Pr
     include: { faculty: { select: { id: true, name: true } }, slots: true },
   });
   if (!cls) throw new ServiceError("not_found", "Class not found", 404);
+  assertClassScope(user, cls);
   if (proposed.id && !cls.slots.some((s) => s.id === proposed.id)) {
     throw new ServiceError("not_found", "That session is not part of this class", 404);
   }
@@ -695,6 +742,9 @@ export type RevertSummary = {
  */
 export async function revertToRevision(user: User, revisionId: string, note?: string | null): Promise<RevertSummary> {
   assertTimetableManager(user);
+  if (!hasWideTimetableScope(user)) {
+    throw new ServiceError("forbidden", "Only administrators and the coordination office can revert a timetable revision", 403);
+  }
 
   const revision = await prisma.timetableRevision.findUnique({ where: { id: revisionId } });
   if (!revision) throw new ServiceError("not_found", "Revision not found", 404);
@@ -893,6 +943,8 @@ export type SaveClassInput = {
   semester: string;
   credits?: number | null;
   facultyId?: string | null;
+  /** Accountable coordinator (admins/coordination office only). */
+  coordinatorId?: string | null;
 };
 
 export async function saveClass(user: User, input: SaveClassInput) {
@@ -916,6 +968,33 @@ export async function saveClass(user: User, input: SaveClassInput) {
     }
   }
 
+  // Scope: updating an existing section needs access to it; creating one needs
+  // the department to be inside the coordinator's scope (§19-10).
+  const existing = input.id
+    ? await prisma.courseClass.findUnique({ where: { id: input.id }, select: { id: true, department: true, coordinatorId: true } })
+    : null;
+  if (input.id && !existing) throw new ServiceError("not_found", "Course section not found", 404);
+  if (existing) assertClassScope(user, existing);
+  else assertNewClassScope(user, department);
+
+  // Coordinator assignment: admins and the coordination office may set it;
+  // a scoped coordinator creating a section becomes its coordinator by default.
+  let coordinatorId: string | null | undefined;
+  if (mayAssignCoordinator(user) && input.coordinatorId !== undefined) {
+    const wanted = (input.coordinatorId ?? "").trim();
+    if (wanted) {
+      const coord = await prisma.user.findUnique({ where: { id: wanted }, select: { id: true, role: true, isActive: true } });
+      if (!coord || coord.role !== "COORDINATOR" || !coord.isActive) {
+        throw new ServiceError("validation_error", "Pick an active course coordinator", 422);
+      }
+      coordinatorId = coord.id;
+    } else {
+      coordinatorId = null;
+    }
+  } else if (!existing && user.role === "COORDINATOR") {
+    coordinatorId = user.id;
+  }
+
   const data = {
     courseCode,
     title,
@@ -924,6 +1003,7 @@ export async function saveClass(user: User, input: SaveClassInput) {
     semester,
     credits: input.credits ?? null,
     facultyId: input.facultyId ?? null,
+    ...(coordinatorId !== undefined ? { coordinatorId } : {}),
   };
 
   const saved = input.id

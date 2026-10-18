@@ -1322,6 +1322,14 @@ async function main() {
   }
 
   console.log("✓ sample complaints / FYP / resource flows");
+
+  // ── Coordinator accountability for every seeded section (§19-10 scope) ──
+  const coordinatorUser = await prisma.user.findUnique({ where: { email: "coordinator@shu.edu.pk" } });
+  if (coordinatorUser) {
+    const assigned = await prisma.courseClass.updateMany({ where: { coordinatorId: null }, data: { coordinatorId: coordinatorUser.id } });
+    console.log(`✓ ${assigned.count} section(s) assigned to the course coordinator`);
+  }
+
   console.log("── seed complete ──────────────────────────────");
   console.log("Demo logins (one per role):");
   console.log("  student@shu.edu.pk (S22CSC001) · faculty@shu.edu.pk (FAC001) · coordinator@shu.edu.pk (COORD001)");

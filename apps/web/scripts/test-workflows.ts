@@ -35,6 +35,7 @@ import { listAudit, recordAudit } from "@/server/services/audit";
 import { listClashReports, reportClash, resolveClashReport } from "@/server/services/clash-reports";
 import {
   deleteSlot,
+  getTimetableManagerData,
   getTimetableUpdatedAtFor,
   listTimetableRevisions,
   previewSlotChange,
@@ -447,6 +448,105 @@ async function main() {
     "course rows validate their department the same way",
     coursePreview.errorCount === 1 && (coursePreview.rows[0]?.message ?? "").includes("not configured"),
   );
+
+  // ── 4c. Coordinator timetable scope + last-admin guard (§19-10, §17) ─────
+  console.log("\n4c. Coordinator timetable scope — assigned vs unassigned");
+  const coordA = await prisma.user.create({
+    data: { clerkId: `pending:${crypto.randomUUID()}`, email: "e2e-coord-a@shu.edu.pk", name: "E2E Coord A", role: "COORDINATOR", employeeId: "E2ECOA", department: "Computer Science" },
+  });
+  const coordB = await prisma.user.create({
+    data: { clerkId: `pending:${crypto.randomUUID()}`, email: "e2e-coord-b@shu.edu.pk", name: "E2E Coord B", role: "COORDINATOR", employeeId: "E2ECOB", department: "Electrical Engineering" },
+  });
+  const tempAdmin = await prisma.user.create({
+    data: { clerkId: `pending:${crypto.randomUUID()}`, email: "e2e-admin-temp@shu.edu.pk", name: "E2E Temp Admin", role: "ADMIN", employeeId: "E2EADM" },
+  });
+  cleanup.accountIds.push(coordA.id, coordB.id, tempAdmin.id);
+
+  const classA = await prisma.courseClass.create({
+    data: { courseCode: "E2E-701", title: "Scope Test A", section: "A", department: "Computer Science", semester: "E2E Scope", credits: 3, coordinatorId: coordA.id },
+  });
+  const classB = await prisma.courseClass.create({
+    data: { courseCode: "E2E-702", title: "Scope Test B", section: "A", department: "Electrical Engineering", semester: "E2E Scope", credits: 3, coordinatorId: null },
+  });
+  cleanup.createdClassIds.push(classA.id, classB.id);
+
+  await saveSlot(coordA, { classId: classA.id, day: "SAT", startMin: 8 * 60, endMin: 9 * 60, room: null }, "e2e scope slot");
+  const scopeSlot = await prisma.timetableSlot.findFirstOrThrow({ where: { classId: classA.id } });
+  cleanup.slotIds.push(scopeSlot.id);
+  ok("assigned coordinator can add a session to their own section", scopeSlot.id.length > 0);
+
+  await expectThrow("a coordinator from another department cannot touch it", async () =>
+    saveSlot(coordB, { classId: classA.id, day: "SAT", startMin: 10 * 60, endMin: 11 * 60, room: null }),
+  );
+  await expectThrow("…not even by deleting an existing session there", async () => deleteSlot(coordB, scopeSlot.id));
+  await expectThrow("creating a section outside their department is refused", async () =>
+    saveClass(coordB, { courseCode: "E2E-799", title: "Outside scope", section: "A", department: "Computer Science", semester: "E2E Scope" }),
+  );
+
+  const mgrForA = await getTimetableManagerData(coordA);
+  const mgrForB = await getTimetableManagerData(coordB);
+  ok(
+    "the scoped manager view only contains their own + assigned sections",
+    mgrForA.classes.some((c) => c.id === classA.id) && !mgrForA.classes.some((c) => c.id === classB.id),
+  );
+  ok(
+    "another coordinator sees their own department instead",
+    mgrForB.classes.some((c) => c.id === classB.id) && !mgrForB.classes.some((c) => c.id === classA.id),
+  );
+  const mgrForAdmin = await getTimetableManagerData(admin);
+  ok("admin scope is wide and covers every section", mgrForAdmin.scope.wide && mgrForAdmin.classes.some((c) => c.id === classB.id));
+
+  await saveClass(coordA, {
+    id: classA.id,
+    courseCode: "E2E-701",
+    title: "Scope Test A",
+    section: "A",
+    department: "Computer Science",
+    semester: "E2E Scope",
+    credits: 3,
+    coordinatorId: coordB.id,
+  });
+  const unassignedAttempt = await prisma.courseClass.findUniqueOrThrow({ where: { id: classA.id } });
+  ok("a scoped coordinator cannot reassign the accountable coordinator", unassignedAttempt.coordinatorId === coordA.id);
+
+  const reassigned = await saveClass(admin, {
+    id: classA.id,
+    courseCode: "E2E-701",
+    title: "Scope Test A",
+    section: "A",
+    department: "Computer Science",
+    semester: "E2E Scope",
+    credits: 3,
+    coordinatorId: coordB.id,
+  });
+  ok("an admin can reassign the coordinator — and the new assignee gains access", reassigned.coordinatorId === coordB.id);
+
+  await saveSlot(coordB, { classId: classA.id, day: "SAT", startMin: 12 * 60, endMin: 13 * 60, room: null }, "e2e reassigned slot");
+  const reassignedSlot = await prisma.timetableSlot.findFirstOrThrow({ where: { classId: classA.id, startMin: 12 * 60 } });
+  cleanup.slotIds.push(reassignedSlot.id);
+  ok("the newly assigned coordinator can now manage that section", reassignedSlot.id.length > 0);
+
+  await expectThrow("a scoped coordinator cannot revert timetable revisions", async () => revertToRevision(coordA, "not-a-real-revision"));
+
+  // ── last-admin lockout protection (§17) ──────────────────────────────────
+  // Fixture admins only (their clerkIds are "pending:", so no Clerk call ever
+  // happens); the real demo admin is toggled directly in the DB and restored
+  // in a finally block.
+  const tempAdmin2 = await prisma.user.create({
+    data: { clerkId: `pending:${crypto.randomUUID()}`, email: "e2e-admin-temp2@shu.edu.pk", name: "E2E Temp Admin 2", role: "ADMIN", employeeId: "E2EAD2", isActive: false },
+  });
+  cleanup.accountIds.push(tempAdmin2.id);
+  await setAccountActive(tempAdmin2, tempAdmin.id, false);
+  const deactivatedTemp = await prisma.user.findUniqueOrThrow({ where: { id: tempAdmin.id } });
+  ok("with another active admin present, deactivation is allowed", deactivatedTemp.isActive === false);
+  try {
+    await prisma.user.update({ where: { id: admin.id }, data: { isActive: false } });
+    await expectThrow("the last active administrator cannot be deactivated", async () => setAccountActive(tempAdmin2, tempAdmin.id, false));
+  } finally {
+    await prisma.user.update({ where: { id: admin.id }, data: { isActive: true } });
+  }
+  const restored = await prisma.user.findUniqueOrThrow({ where: { id: admin.id } });
+  ok("the demo administrator was restored (data intact)", restored.isActive === true);
 
   // ── 5. Admin role change + audit ──────────────────────────────────────────
   console.log("\n5. Admin role change → audit → revert");

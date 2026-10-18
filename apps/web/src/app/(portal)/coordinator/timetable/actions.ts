@@ -116,6 +116,8 @@ export async function saveClassAction(formData: FormData) {
   const id = String(formData.get("id") ?? "") || undefined;
   const creditsRaw = String(formData.get("credits") ?? "").trim();
   const facultyId = String(formData.get("facultyId") ?? "").trim() || null;
+  const coordinatorRaw = formData.get("coordinatorId");
+  const coordinatorId = coordinatorRaw === null ? undefined : String(coordinatorRaw).trim() || null;
 
   let note = id ? "Course updated." : "Course section created.";
   try {
@@ -128,6 +130,7 @@ export async function saveClassAction(formData: FormData) {
       semester: String(formData.get("semester") ?? ""),
       credits: creditsRaw ? Number.parseInt(creditsRaw, 10) : null,
       facultyId,
+      ...(coordinatorId !== undefined ? { coordinatorId } : {}),
     });
     note = `${saved.courseCode} · Section ${saved.section} saved${saved.facultyId ? " — the faculty member was notified." : "."}`;
   } catch (e) {

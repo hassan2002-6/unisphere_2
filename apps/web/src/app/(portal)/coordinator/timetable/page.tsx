@@ -62,7 +62,7 @@ export default async function CoordinatorTimetablePage({
   let data: Awaited<ReturnType<typeof getTimetableManagerData>> | null = null;
   let dbError = false;
   try {
-    data = await getTimetableManagerData();
+    data = await getTimetableManagerData(user);
   } catch {
     dbError = true;
   }
@@ -103,6 +103,15 @@ export default async function CoordinatorTimetablePage({
         <Alert variant="destructive">
           <AlertTitle>Not saved</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      ) : null}
+      {data && !data.scope.wide ? (
+        <Alert variant="info">
+          <AlertTitle>Timetable scope</AlertTitle>
+          <AlertDescription>
+            {data.scope.description} You can see {data.scope.visibleClasses} of {data.scope.totalClasses} sections
+            {data.scope.visibleClasses < data.scope.totalClasses ? " — the rest belong to other coordinators." : "."}
+          </AlertDescription>
         </Alert>
       ) : null}
       {dbError ? (
@@ -188,6 +197,22 @@ export default async function CoordinatorTimetablePage({
               ))}
             </select>
           </div>
+          {data?.scope.wide ? (
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="nc-coordinator" className="text-[11px] text-muted-foreground">
+                Coordinator
+              </Label>
+              <select id="nc-coordinator" name="coordinatorId" defaultValue="" className={FIELD}>
+                <option value="">— Unassigned —</option>
+                {(data.coordinators ?? []).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                    {c.employeeId ? ` (${c.employeeId})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
           <SubmitButton pendingLabel="Creating…">Create section</SubmitButton>
         </form>
       </details>
@@ -226,6 +251,27 @@ export default async function CoordinatorTimetablePage({
                       </option>
                     ))}
                   </select>
+                  {data?.scope.wide ? (
+                    <select
+                      name="coordinatorId"
+                      defaultValue={cls.coordinatorId ?? ""}
+                      aria-label={`Coordinator for ${cls.courseCode}`}
+                      className={FIELD}
+                    >
+                      <option value="">— Unassigned —</option>
+                      {(data.coordinators ?? []).map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                          {c.employeeId ? ` (${c.employeeId})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  ) : cls.coordinator ? (
+                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                      <Users className="h-3.5 w-3.5" />
+                      {cls.coordinator.name}
+                    </span>
+                  ) : null}
                   <SubmitButton size="sm" variant="secondary" pendingLabel="Saving…">
                     Assign
                   </SubmitButton>

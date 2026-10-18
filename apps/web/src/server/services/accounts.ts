@@ -251,6 +251,14 @@ export async function setAccountActive(actor: User, userId: string, active: bool
   const target = await prisma.user.findUnique({ where: { id: userId } });
   if (!target) throw new ServiceError("not_found", "Account not found", 404);
 
+  // §17: never lock out the last authorized administrator.
+  if (target.role === "ADMIN" && !active) {
+    const activeAdmins = await prisma.user.count({ where: { role: "ADMIN", isActive: true } });
+    if (activeAdmins <= 1) {
+      throw new ServiceError("conflict", "This is the last active administrator — deactivating it would lock everyone out of administration.", 409);
+    }
+  }
+
   await prisma.user.update({ where: { id: userId }, data: { isActive: active } });
 
   let clerkNote = "";
