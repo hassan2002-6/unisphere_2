@@ -41,11 +41,25 @@ export function ImportWizard() {
   const [previewState, previewAction, previewing] = useActionState<PreviewState | undefined, FormData>(previewImportAction, undefined);
   const [applyState, setApplyState] = useState<ApplyState | undefined>(undefined);
   const [applying, startApply] = useTransition();
+  // True once the form is edited after a preview — the shown preview no longer matches the input.
+  const [stalePreview, setStalePreview] = useState(false);
   const preview = previewState?.preview;
   const fileInput = useRef<HTMLInputElement | null>(null);
 
-  const reset = () => {
+  /**
+   * Editing the form invalidates the *results* of a previous preview/import, but it must
+   * never touch the inputs themselves: a form-level onChange also fires for the very
+   * file/textarea the user is filling in, and clearing state there wiped each keystroke.
+   */
+  const handleFormEdit = () => {
     setApplyState(undefined);
+    setStalePreview(true);
+  };
+
+  /** Deliberate "start over" — only an explicit action clears the inputs. */
+  const startOver = () => {
+    setApplyState(undefined);
+    setStalePreview(false);
     if (fileInput.current) fileInput.current.value = "";
     setFile(null);
     setPasted("");
@@ -74,7 +88,7 @@ export function ImportWizard() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <form action={previewAction} className="space-y-4" onChange={reset}>
+          <form action={previewAction} className="space-y-4" onChange={handleFormEdit} onSubmit={() => setStalePreview(false)}>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="entity">Record type</Label>
@@ -155,7 +169,7 @@ export function ImportWizard() {
         </CardContent>
       </Card>
 
-      {preview && (
+      {preview && !stalePreview && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
@@ -202,7 +216,7 @@ export function ImportWizard() {
                 {applying ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
                 Confirm import ({preview.createCount + preview.updateCount} rows)
               </Button>
-              <Button type="button" variant="ghost" onClick={reset}>
+              <Button type="button" variant="ghost" onClick={startOver}>
                 Start over
               </Button>
             </div>

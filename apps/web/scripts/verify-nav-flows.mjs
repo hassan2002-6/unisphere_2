@@ -402,19 +402,12 @@ async function main() {
         picked.includes("to") && picked.includes("cc"),
         picked.join(","),
       );
-      await js(
-        s.cdp,
-        `(() => {
-          const setValue = (el, v) => {
-            const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-            Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-          };
-          setValue(document.querySelector('#subject'), 'Nav verify ${marker}');
-          setValue(document.querySelector('textarea[name="body"]'), 'Automated navigation-flow check. Ignore.');
-          return true;
-        })()`,
-      );
+      // Real typing via CDP — value-setting does not survive React 19's input tracking.
+      await js(s.cdp, `document.querySelector('#subject').focus(), true`);
+      await s.cdp.send("Input.insertText", { text: `Nav verify ${marker}` });
+      await js(s.cdp, `document.querySelector('textarea[name="body"]').focus(), true`);
+      await s.cdp.send("Input.insertText", { text: "Automated navigation-flow check. Ignore." });
+      await sleep(250);
       await js(s.cdp, `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Send message')); b?.click(); return true; })()`);
       const threadPath = await waitPathStarts(s.cdp, "/messages/", 160);
       check("sending lands on the conversation thread", threadPath.startsWith("/messages/") && threadPath !== "/messages/new", threadPath);
