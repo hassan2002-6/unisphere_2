@@ -19,6 +19,28 @@ different authorized asset, replace this file keeping the same name; to opt out
 of redistributing the logo in this repository, delete it and the placeholder
 returns automatically.
 
+## Sign-in campus photograph
+
+`shu-campus.jpg` (750×1000) is a photograph **published by the university on
+its own website** — `https://shu.edu.pk/wp-content/uploads/2-19.jpg` from the
+official gallery page (`https://shu.edu.pk/gallery/`, fetched 2026-10-18). It
+shows the campus building's stone-clad façade with the glass-rail staircase
+and a group of people on the entrance plinth.
+
+Provenance and handling, so nothing is misrepresented:
+
+- The original carries the university's own corner logo and a
+  “© All Rights Reserved by Salim Habib University” line across the bottom
+  strip; the shipped file is a **centre 3:4 crop that excludes both**, so the
+  panel shows an un-watermarked, uncaptioned photo.
+- It is used here on a Salim Habib University student project, sourced from
+  the university's public site. It is presented as campus photography, **not**
+  captioned as an official campaign or brand image.
+- If an authorized replacement is preferred, overwrite this file (any
+  portrait-ish JPG works — the panel crops with `background-size: cover`); if
+  the file is missing entirely, the sign-in panel falls back to its crimson
+  gradient and never shows a broken-image icon.
+
 ## Favicon
 
 The browser icon (`apps/web/src/app/favicon.ico`) is the UniSphere product

@@ -10,7 +10,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "capture:demo": "node scripts/capture-screenshots.mjs",
-    "verify:ui": "node scripts/verify-signin-photo.mjs"
+    "verify:ui": "node scripts/verify-signin-photo.mjs",
+    "verify:nav": "node scripts/verify-nav-flows.mjs"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.9.4",
