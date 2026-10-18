@@ -10,7 +10,7 @@ import { can, type Capability, type Role } from "@/lib/rbac";
  *     gate on requireUser/requireCapability (server-side authorization).
  */
 
-const ROLES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "MENTOR", "ADMIN"];
+const ROLES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "ADMIN"];
 
 const CAPABILITIES: Capability[] = [
   "forms.submit",
@@ -97,7 +97,6 @@ const EXPECTED: Record<Role, Capability[]> = {
     "messages.send",
     "audit.view",
   ],
-  MENTOR: ["messages.send"],
   ADMIN: [
     "forms.submit",
     "forms.review",
@@ -137,10 +136,12 @@ describe("RBAC matrix", () => {
     }
   }
 
-  it("mentors cannot decide FYP applications or manage inventory", () => {
-    expect(can("MENTOR", "fyp.decide")).toBe(false);
-    expect(can("MENTOR", "inventory.manage")).toBe(false);
-    expect(can("MENTOR", "reports.view")).toBe(false);
+  it("no longer recognises a Mentor role anywhere", () => {
+    expect(ROLES).not.toContain("MENTOR" as Role);
+    // Capability checks for the removed role fail closed (throw), never grant.
+    expect(() => can("MENTOR" as Role, "messages.send")).toThrow();
+    expect(() => can("MENTOR" as Role, "fyp.decide")).toThrow();
+    expect(() => can("MENTOR" as Role, "inventory.manage")).toThrow();
   });
 
   it("students cannot review forms or broadcast", () => {

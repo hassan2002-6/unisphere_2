@@ -90,7 +90,6 @@ const MATRIX: Record<Role, readonly Capability[]> = {
     "messages.send",
     "audit.view",
   ],
-  MENTOR: ["messages.send"],
   ADMIN: [
     "forms.submit",
     "forms.review",
@@ -129,7 +128,6 @@ export const ROLE_LABELS: Record<Role, string> = {
   FACULTY: "Faculty",
   COORDINATOR: "Coordinator",
   FYP_HEAD: "FYP Head",
-  MENTOR: "Mentor",
   ADMIN: "Administrator",
 };
 

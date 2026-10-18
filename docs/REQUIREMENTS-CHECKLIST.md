@@ -121,8 +121,9 @@ Status key: **DONE** = implemented + tested · **NEW** = implemented this goal r
   grading rules); students see only their courses' assignments; submit with file;
   late flag; resubmission; grading + feedback; guarded downloads; DB-backed (no
   localStorage).
-- DONE — Mentorship module stays removed from the active product (nav, routes, copy);
-  DB models + data retained.
+- DONE — Alumni-mentorship module and Mentor role fully removed (role enum narrowed,
+  models/tables dropped by migration, service deleted, nav/routes/copy/seed/KB/scripts/
+  tests cleaned, Clerk mentor accounts deleted); no mentorship code or data remains.
 
 ## §13 Notifications
 - DONE — In-app centre: unread count, read/unread, per-type categories, timestamps,

@@ -4,7 +4,7 @@ import { can } from "@/lib/rbac";
 import { recordAudit } from "./audit";
 import { ServiceError } from "./forms";
 
-const ROLES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "MENTOR", "ADMIN"];
+const ROLES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "ADMIN"];
 const FIELD_TYPES = ["text", "textarea", "number", "select", "date"] as const;
 
 export type TemplateFieldSpec = { name: string; label: string; type: string; required: boolean; options?: string[] };

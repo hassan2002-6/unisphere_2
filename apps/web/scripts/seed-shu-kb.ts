@@ -63,7 +63,7 @@ const DOCS: DocSeed[] = [
       "",
       "It cannot answer questions not covered by the knowledge base — such as admissions requirements and deadlines, tuition and fee amounts, undocumented policies — nor share another student's private records: marks, attendance, complaints. Students can only access their own records.",
       "",
-      "It can help with: timetables and classes, exam schedules, forms and their status, complaints, FYP applications, GPU and lab resources, internships, mentorship, notifications, the SHU information in this knowledge base (campus address, contact numbers), and where to find official admission and program information.",
+      "It can help with: timetables and classes, exam schedules, forms and their status, complaints, FYP applications, GPU and lab resources, internships, notifications, the SHU information in this knowledge base (campus address, contact numbers), and where to find official admission and program information.",
       "",
       "Contact the university office for anything outside this scope, and always verify time-sensitive information with the university before relying on it.",
     ].join("\n"),

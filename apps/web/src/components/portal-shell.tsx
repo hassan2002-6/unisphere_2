@@ -31,7 +31,6 @@ const PORTAL_NAMES: Record<Role, string> = {
   FACULTY: "Faculty Portal",
   COORDINATOR: "Program Manager Portal",
   FYP_HEAD: "FYP Head Portal",
-  MENTOR: "Mentor Portal",
   ADMIN: "Administrator Portal",
 };
 

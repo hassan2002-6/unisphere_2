@@ -10,8 +10,6 @@ export type MachineKey =
   | "fyp"
   | "resourceRequest"
   | "allocation"
-  | "mentorshipRequest"
-  | "mentorshipSession"
   | "internshipApplication";
 
 export const MACHINES: Record<MachineKey, Record<string, readonly string[]>> = {
@@ -56,21 +54,7 @@ export const MACHINES: Record<MachineKey, Record<string, readonly string[]>> = {
     COMPLETED: [],
     REVOKED: [],
   },
-  // PENDING → {ACCEPTED, DECLINED, CANCELLED}; ACCEPTED → COMPLETED (after a completed session)
-  mentorshipRequest: {
-    PENDING: ["ACCEPTED", "DECLINED", "CANCELLED"],
-    ACCEPTED: ["COMPLETED"],
-    DECLINED: [],
-    CANCELLED: [],
-    COMPLETED: [],
-  },
   // PROPOSED → CONFIRMED → COMPLETED; PROPOSED → CANCELLED
-  mentorshipSession: {
-    PROPOSED: ["CONFIRMED", "CANCELLED"],
-    CONFIRMED: ["COMPLETED"],
-    COMPLETED: [],
-    CANCELLED: [],
-  },
   // APPLIED → SHORTLISTED → {ACCEPTED, REJECTED}; APPLIED → REJECTED
   internshipApplication: {
     APPLIED: ["SHORTLISTED", "REJECTED"],

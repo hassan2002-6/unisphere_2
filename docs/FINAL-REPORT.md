@@ -35,7 +35,7 @@ mock data.)
 | 3 | Assignments module was missing entirely | Built end-to-end (faculty author/edit/close, student submit, grading) — §4 |
 | 4 | Complaints: no routing rules, no internal notes, no forwarding/escalation, no attachment, no SLA | Full pipeline built + configurable rules — §6 |
 | 5 | Forms: no corrections round-trip, no review chains, no supporting documents, no versioning, no submission browser | Built — §7 |
-| 6 | Alumni mentorship still in active nav/routes though out of scope | Retired from nav, dashboards, routes, auth-shell, capture tooling (DB models kept) |
+| 6 | Alumni mentorship still in active nav/routes though out of scope | **Fully removed** — role, DB models + migration, service, nav, routes, seed/KB, scripts, tests, Clerk accounts |
 | 7 | No profile photos anywhere | Blob storage + validated upload + avatar in the top bar/portal — §8 |
 | 8 | AI: no unanswered-question capture, no admin knowledge management, no retry | `AiUnanswered` capture + `/admin/knowledge` + one transparent provider retry (25 s timeout and 12/min per-user rate limit already existed) — §9 |
 | 9 | No way to enter students/faculty/courses in bulk | CSV import with templates, validation, row-level error report; submissions browser on `/admin/forms` — §10 |
@@ -76,9 +76,11 @@ mock data.)
   forms templates, complaint routing, announcements, inventory all managed in
   the portal. **Ran actual imports during development; row-level errors
   verified.**
-- **Mentorship removed (§5):** nav, routes, dashboards, copy and tooling
-  cleaned; DB models and the mentor persona kept (deactivate-style removal, no
-  destructive migration).
+- **Mentorship fully removed (§5):** the Mentor role and mentorship module are
+  gone end-to-end — `Role`/`NotificationType` enums narrowed and the mentorship
+  tables dropped via an applied migration, service deleted, nav/routes/dashboard/
+  copy/seed/KB/scripts/tests cleaned, mentor Clerk accounts deleted. No
+  mentorship code, data or accounts remain anywhere.
 
 ## 4. Incomplete / limitations (honest list)
 

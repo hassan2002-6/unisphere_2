@@ -7,7 +7,7 @@ import { CAPABILITY_LABELS, ROLE_LABELS, capabilitiesFor, type Capability, type 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const ROLES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "MENTOR", "ADMIN"];
+const ROLES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "ADMIN"];
 const CAPS = Object.keys(CAPABILITY_LABELS) as Capability[];
 
 const matrix = [
@@ -52,8 +52,8 @@ ${perRole.join("\n\n")}
 - **Delete/archive**: academic records are archived/retired (form templates,
   users via deactivation, inventory) rather than hard-deleted; complaint and
   notification cleanup only happens through record edits.
-- MENTOR retains a standard dashboard only — the alumni-mentorship workflow is
-  retired from the active portal (DB models kept).
+- The Mentor role and the alumni-mentorship workflow were removed from the project
+  entirely (role enum, module, routes, scripts and data) — see FINAL-REPORT §16.
 `;
 
 const out = join(process.cwd(), "..", "..", "docs", "PERMISSIONS.md");

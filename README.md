@@ -3,7 +3,7 @@
 **A unified student portal for Salim Habib University** — FYP-II implementation of the FYP-I prototype.
 Timetables with live clash detection (plus student clash reporting), attendance, marks/GPA, forms centre,
 complaint box, notifications, campus messaging, FYP workflow, GPU/lab resource allocation, internships,
-alumni mentorship, audit logs, and a grounded AI assistant.
+audit logs, and a grounded AI assistant.
 
 > Team: Ishan Rajwani · Carol Swan · M. Hassan Siddiqui — BSCS, SHU · Supervisors: Ateeque Rahman, Saadia Karim
 
@@ -30,7 +30,7 @@ apps/web                  Next.js app (all routes under src/app)
   src/app/(portal)        Authenticated portal — every page guarded server-side
   src/app/api             health · Clerk webhook · reports export
   src/server/services     Domain services (forms, complaints, fyp, resources,
-                          internships, mentorship, schedule, notifications, reports)
+                          internships, schedule, notifications, reports)
   src/server/ai           provider adapter · retrieval · assistant orchestrator
   src/lib                 rbac · auth · validation · nav · db
   tests                   vitest unit + RBAC/security suites
@@ -113,8 +113,8 @@ placeholder. Demo accounts for all five roles: `DEMO-LOGIN.md`.
 
 All modules above are in scope and implemented (the FYP-I deck had parked attendance/results —
 the FYP-II spec brings them in, with GPA computed from published results). The alumni-mentorship
-console (`/mentorship`, `/mentor`, `/admin/mentors`) is retired from the active portal — its DB
-models and mentor account remain, but the module is no longer in the spec's active scope.
+console is **fully removed** — role enum, DB models and tables, service, nav, routes, seed/KB,
+tooling, tests and the Clerk mentor accounts; it never belonged to the spec's active scope.
 
 **University-ID sign-in.** Accounts are provisioned by the coordination office (no public
 self-signup — `AUTO_PROVISION=false`): the admin creates an account, the holder receives an
@@ -138,7 +138,6 @@ invitation and sets their own password. Sign-in accepts the University ID (`S22C
 | Faculty | `faculty@`, `faculty2@`, `faculty3@`, `saadia.karim@` | attendance marking, marks entry, student search |
 | Coordinator | `coordinator@shu.edu.pk` | clash queue, forms, broadcasts |
 | FYP Head | `fyphead@shu.edu.pk` | FYP approvals, resources |
-| Mentor | `mentor@shu.edu.pk` | standard dashboard (console retired) |
 | Admin | `admin@shu.edu.pk` | users & roles, audit log, reports |
 
 Every account signs in through the single `/sign-in` page and lands on its role dashboard.

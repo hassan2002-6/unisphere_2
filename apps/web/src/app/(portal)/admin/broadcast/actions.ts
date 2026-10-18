@@ -5,7 +5,7 @@ import { requireCapability } from "@/lib/auth";
 import { broadcast } from "@/server/services/notifications";
 import type { Role } from "@unisphere/db";
 
-const AUDIENCES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "MENTOR"];
+const AUDIENCES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD"];
 
 export async function sendBroadcast(formData: FormData) {
   await requireCapability("broadcast");

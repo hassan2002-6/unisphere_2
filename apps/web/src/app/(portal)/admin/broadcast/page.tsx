@@ -75,7 +75,6 @@ export default async function BroadcastPage() {
                   <SelectContent>
                     <SelectItem value="STUDENT">All students</SelectItem>
                     <SelectItem value="FACULTY">All faculty</SelectItem>
-                    <SelectItem value="MENTOR">All mentors</SelectItem>
                     <SelectItem value="COORDINATOR">Coordinators</SelectItem>
                     <SelectItem value="FYP_HEAD">FYP Heads</SelectItem>
                   </SelectContent>

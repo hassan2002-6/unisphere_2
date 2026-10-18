@@ -11,7 +11,6 @@ import { notifyUser } from "./notifications";
  *  - FACULTY     → students of their courses, coordinator, FYP Head, admin
  *  - COORDINATOR → faculty, students, FYP Head, admin
  *  - FYP_HEAD    → faculty, students, coordinator, admin
- *  - MENTOR      → admins
  *  - ADMIN       → everyone (capped)
  */
 
@@ -76,9 +75,6 @@ export async function getRecipients(user: User): Promise<RecipientRow[]> {
       select: userSelect,
     });
     rows.push(...staff.filter((s) => !rows.some((r) => r.id === s.id)));
-  } else if (user.role === "MENTOR") {
-    const admins = await prisma.user.findMany({ where: { role: "ADMIN" }, select: userSelect });
-    rows.push(...admins);
   } else if (user.role === "ADMIN") {
     const everyone = await prisma.user.findMany({
       where: { id: { not: user.id } },
@@ -135,7 +131,6 @@ export async function getRecipients(user: User): Promise<RecipientRow[]> {
     FACULTY: "Faculty",
     COORDINATOR: "Coordinator",
     FYP_HEAD: "FYP Head",
-    MENTOR: "Mentor",
     ADMIN: "Administrator",
   };
   const unique = new Map<string, RecipientRow>();

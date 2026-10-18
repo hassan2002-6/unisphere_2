@@ -34,8 +34,7 @@ export const DEMO_USERS = [
   { email: "coordinator@shu.edu.pk", password: DEMO_PASSWORD },
   { email: "fyphead@shu.edu.pk", password: DEMO_PASSWORD },
   { email: "saadia.karim@shu.edu.pk", password: DEMO_PASSWORD },
-  // Outreach + administration
-  { email: "mentor@shu.edu.pk", password: DEMO_PASSWORD },
+  // Administration
   { email: "admin@shu.edu.pk", password: DEMO_PASSWORD },
 ];
 

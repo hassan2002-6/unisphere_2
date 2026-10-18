@@ -46,8 +46,6 @@ function idPrefixFor(role: Role, program = "BSCS", batch = "2022"): string {
       return "FYP";
     case "ADMIN":
       return "ADMIN";
-    case "MENTOR":
-      return "ALU";
     default:
       return "EMP";
   }
@@ -411,7 +409,7 @@ export type CsvImportRow = {
 
 export type CsvImportResult = { created: CsvImportRow[]; failed: (CsvImportRow & { reason: string })[] };
 
-const VALID_ROLES = new Set(["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "ADMIN", "MENTOR"]);
+const VALID_ROLES = new Set(["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "ADMIN"]);
 
 /** Minimal RFC-4180-ish split (quotes + doubled quotes), one row per line. */
 function splitCsvLine(line: string): string[] {

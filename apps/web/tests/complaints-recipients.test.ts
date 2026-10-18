@@ -74,7 +74,7 @@ describe("recipient role whitelist", () => {
     }
   });
 
-  it("never allows students, mentors or unknown values", () => {
+  it("never allows students, removed roles or unknown values", () => {
     for (const role of ["STUDENT", "MENTOR", "faculty", "", "null", "ADMIN "]) {
       expect(isRecipientRole(role), role).toBe(false);
     }

@@ -16,7 +16,7 @@ import { saveTemplateAction, toggleTemplateAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
-const ROLES = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "MENTOR", "ADMIN"] as const;
+const ROLES = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "ADMIN"] as const;
 
 /** Live field preview — reads a template's stored spec and renders what submitters will see. */
 function FieldsPreview({ fields }: { fields: unknown }) {

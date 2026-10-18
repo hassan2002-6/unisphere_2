@@ -38,7 +38,7 @@ managed.
 The seeded demo personas all share **one password: `UniSphere#Demo2026`**
 (students `student@shu.edu.pk` … `student10@shu.edu.pk`, `faculty@`,
 `faculty2@`, `faculty3@`, `saadia.karim@`, `coordinator@`, `fyphead@`,
-`mentor@`, `admin@shu.edu.pk`). The full persona list with registration
+`admin@shu.edu.pk`). The full persona list with registration
 numbers is in `README.md` → Demo accounts.
 
 The application itself never displays passwords, API keys or verification

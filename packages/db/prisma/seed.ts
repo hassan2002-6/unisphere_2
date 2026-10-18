@@ -4,7 +4,7 @@
  *
  * Seeds: 5-role demo users, BSCS degree plan, courses/timetable with one
  * deliberate clash pair, exams (incl. a clash demo), labs, GPU inventory,
- * form templates, internships, knowledge corpus, mentors, sample flows,
+ * form templates, internships, knowledge corpus, sample flows,
  * complaint categories & routing, and a sample assignments workflow.
  */
 import { prisma, type Prisma } from "../src/index";
@@ -14,7 +14,7 @@ const SEED_PREFIX = "seed:";
 async function upsertUser(data: {
   email: string;
   name: string;
-  role: "STUDENT" | "FACULTY" | "COORDINATOR" | "FYP_HEAD" | "MENTOR" | "ADMIN";
+  role: "STUDENT" | "FACULTY" | "COORDINATOR" | "FYP_HEAD" | "ADMIN";
   department?: string;
   registrationNo?: string;
   employeeId?: string;
@@ -84,15 +84,6 @@ async function main() {
     department: "Computer Science",
     employeeId: "FYP001",
   });
-  const mentorUsers = await Promise.all(
-    [
-      ["mentor@shu.edu.pk", "Engr. Danish Iqbal", "ALU001"],
-      ["mentor2@shu.edu.pk", "Ms. Ayesha Noor", "ALU002"],
-      ["mentor3@shu.edu.pk", "Mr. Bilal Ahmed", "ALU003"],
-    ].map(([email, name, employeeId]) =>
-      upsertUser({ email, name, role: "MENTOR", department: "Alumni — Software Engineering", employeeId }),
-    ),
-  );
 
   await prisma.studentProfile.upsert({
     where: { userId: student.id },
@@ -115,26 +106,6 @@ async function main() {
     create: { userId: faculty2.id, designation: "Lecturer", office: "F-210" },
   });
 
-  const mentorProfiles: [string, string, string[], string][] = [
-    ["mentor@shu.edu.pk", "Senior Software Engineer @ Systems Ltd", ["Backend", "Node.js", "System Design"], "8 years building fintech backends; mentors final-year projects."],
-    ["mentor2@shu.edu.pk", "Data Scientist @ Afiniti", ["Machine Learning", "Python", "NLP"], "Works on customer-intent models; loves teaching MLOps basics."],
-    ["mentor3@shu.edu.pk", "Product Manager @ 10Pearls", ["Product", "Agile", "Career Growth"], "Helps students convert internships into full-time offers."],
-  ];
-  for (let i = 0; i < mentorUsers.length; i++) {
-    const [email, headline, expertise, bio] = mentorProfiles[i];
-    await prisma.mentorProfile.upsert({
-      where: { userId: mentorUsers[i].id },
-      update: { headline, expertise, bio, isApproved: true },
-      create: {
-        userId: mentorUsers[i].id,
-        headline,
-        expertise,
-        bio,
-        company: email.includes("afiniti") ? "Afiniti" : email.includes("10pearls") ? "10Pearls" : "Systems Ltd",
-        isApproved: true,
-      },
-    });
-  }
 
   // ── Degree plan (BSCS, 8 semesters) ────────────────────────────────────
   const plan: [number, string, string, number, string][] = [
@@ -668,18 +639,17 @@ async function main() {
     ["Scholarship Policy", "SHU Finance Office", "Merit scholarships require a CGPA of 3.5 or above and no failed courses in the previous semester. Need-based scholarships require an annual income declaration. Applications open in week 3 of each semester."],
     ["Library Rules", "SHU Library", "Undergraduate students may borrow up to 3 books for 14 days. Reference material is reading-room only. Overdue fines are Rs. 20 per day per book."],
     ["GPU / High-Performance Resource Usage Policy", "SHU CS Department", "GPU resources (RTX 4090, A100, H100) are allocated per FYP/project need through the Resource Request workflow. Requests must state the project, supervisor, configuration and time slot. Allocations are time-boxed; released resources return to the pool automatically on expiry. Priority goes to FYP-II projects with supervisor recommendation."],
-    ["Mentorship Programme Overview", "SHU Alumni Office", "The alumni mentorship programme connects students with industry mentors. Students may request up to one active mentor at a time. Mentors accept or decline requests, and sessions are scheduled through the Mentorship module. Mentors are approved by the FYP Head."],
     ["Academic Integrity Policy", "SHU Academic Office", "Plagiarism, including copying code without attribution, is a serious offence. First offences receive a zero on the assessment; repeat offences may lead to course failure and disciplinary review."],
     ["Fee & Refund Policy", "SHU Finance Office", "Semester fees are payable within the first two weeks. A 100% refund is available until the end of week 1, 50% until week 3, and no refund after week 4. Fee schedules are published on the student portal."],
     ["Campus IT Services", "SHU IT Department", "Campus Wi-Fi requires SHU portal credentials. Lab machines are re-imaged each semester; students must keep their code in Git. For account issues, raise a complaint in the Complaint Box with category 'IT'."],
     ["Course Registration FAQ", "SHU Academic Office", "Registration is done through the Academic Planning view. A normal load is 15–18 credit hours. Overloads above 18 credits require a CGPA of 3.0+ and coordinator approval. Prerequisite overrides need the course instructor's consent."],
-    ["UniSphere Platform Overview", "SHU CS Department", "UniSphere is the unified student portal for Salim Habib University. It brings together the timetable and exam schedule, the Forms Center, the Complaint Box, notifications, internships, alumni mentorship, FYP applications, and the GPU/lab resource request workflow in one place. Students, faculty, coordinators, the FYP Head, and mentors each get a role-specific dashboard. The AI assistant answers questions grounded in this knowledge base and your own UniSphere records."],
+    ["UniSphere Platform Overview", "SHU CS Department", "UniSphere is the unified student portal for Salim Habib University. It brings together the timetable and exam schedule, the Forms Center, the Complaint Box, notifications, internships, FYP applications, and the GPU/lab resource request workflow in one place. Students, faculty, coordinators, the FYP Head, and administrators each get a role-specific dashboard. The AI assistant answers questions grounded in this knowledge base and your own UniSphere records."],
     ["Timetable Clash Detection & Resolution", "SHU Coordination Office", "UniSphere detects timetable clashes automatically: two classes clash when they share a room, a faculty member, a lab, or the same cohort (section), and an exam clashes with a class when their times overlap. Clashing slots are flagged with a red badge on the Timetable view and appear in the coordinator's Clash Resolution queue. If you spot a clash, report it within 48 hours through the Complaint Box (category 'Timetable') or tell the coordination office; acknowledged clashes are tracked until resolved."],
     ["Coordination Office & Student Support", "SHU Coordination Office", "The coordination office (Block A, ground floor) is open Monday–Friday 09:00–17:00 and handles timetables, registration issues, complaints, room bookings and general student queries. Email coordination@shu.edu.pk or file a complaint in the Complaint Box — category 'Faculty' complaints are routed to both the faculty member and the office."],
     ["Student Card & ID Services", "SHU Student Affairs", "To get a new student card, visit Student Affairs with your registration number; a replacement card costs Rs. 500 and is issued within 3 working days. Your university ID card must be carried to every examination — a lost card should be replaced before exams. Digital registration details are also available on your dashboard."],
     ["Document Attestation & Stamping", "SHU Academic Office", "Bonafide certificates, transcripts, degree verification and other stamped documents are requested through the Forms Center. Select the form, submit it, and the Academic Office reviews it — most stamped documents are ready within 3 working days after approval. You can track the status and download details from My Submissions."],
-    ["Notifications & Alerts", "SHU IT Department", "UniSphere notifies you in-app: the bell in the top bar shows unread notifications, and each notification links to the relevant page. Notifications are generated automatically when your forms are approved or rejected, complaints move, FYP or resource decisions are made, internship applications change status, and mentorship sessions are proposed. Coordinators and the FYP Head can also broadcast announcements to a role."],
-    ["AI Assistant Help & Limits", "SHU CS Department", "The UniSphere AI assistant answers questions about timetables, forms, complaints, FYP, GPU requests, internships, mentorship and university policies. It is grounded in the knowledge base and your own records, and cites its sources. It never invents deadlines or policy — when something is not covered it says so and points you to the coordination office. Set an API key to enable full answers; without one it still answers from the knowledge base."],
+    ["Notifications & Alerts", "SHU IT Department", "UniSphere notifies you in-app: the bell in the top bar shows unread notifications, and each notification links to the relevant page. Notifications are generated automatically when your forms are approved or rejected, complaints move, FYP or resource decisions are made, and internship applications change status. Coordinators and the FYP Head can also broadcast announcements to a role."],
+    ["AI Assistant Help & Limits", "SHU CS Department", "The UniSphere AI assistant answers questions about timetables, forms, complaints, FYP, GPU requests, internships and university policies. It is grounded in the knowledge base and your own records, and cites its sources. It never invents deadlines or policy — when something is not covered it says so and points you to the coordination office. Set an API key to enable full answers; without one it still answers from the knowledge base."],
     ["Data Protection & Privacy", "SHU IT Department", "Your UniSphere data is stored in a managed PostgreSQL database with encrypted connections. Access is role-based: students see their own records, faculty see their courses and assigned complaints, coordinators see operational queues, and the FYP Head sees FYP and resource workflows. Personal data is never shared with third parties, and every authorization decision is re-checked on the server, not in the browser."],
     ["Examination Timetable & Schedule Release", "SHU Examination Cell", "The exam schedule is published in the Exams view approximately three weeks before the examination period begins. UniSphere also flags exam clashes — an exam scheduled at the same time as another exam or a class — so they can be resolved before the date sheet is finalised. For corrections, contact the examination cell with your course and section details."],
     ["Laboratory Access & Workstations", "SHU CS Department", "Computer labs are open 09:00–20:00 on weekdays. GPU workstations and specialised lab machines are requested through the Resource Request workflow (type GPU or Workstation). Include the software or CUDA version you need; allocations are time-boxed and released automatically when the window expires. General lab seats are first-come, first-served outside timetabled hours."],
@@ -699,7 +669,7 @@ async function main() {
   }
   console.log(`✓ knowledge docs: ${docs.length}`);
 
-  // ── Sample flows (complaints, FYP, resources, mentorship) ──────────────
+  // ── Sample flows (complaints, FYP, resources) ──────────────────────────
   const complaint1 = await prisma.complaint.findFirst({ where: { subject: "Lab 2 AC not working" } });
   if (!complaint1) {
     await prisma.complaint.create({
@@ -765,7 +735,7 @@ async function main() {
         applicantId: student.id,
         title: "UniSphere — Unified University Portal",
         domain: "Web Engineering / EdTech",
-        description: "A unified portal consolidating timetable, forms, complaints, internships, mentorship and resource allocation with an AI assistant.",
+        description: "A unified portal consolidating timetable, forms, complaints, internships and resource allocation with an AI assistant.",
         technologies: "Next.js, TypeScript, PostgreSQL, Prisma, Clerk, Tailwind",
         groupName: "Team UniSphere",
         members: "Ali Raza, Ishan Rajwani, Carol Swan",
@@ -858,31 +828,6 @@ async function main() {
     }
   }
 
-  const mentReq = await prisma.mentorshipRequest.findFirst({
-    where: { studentId: student.id, mentorId: mentorUsers[0].id },
-  });
-  if (!mentReq) {
-    const created = await prisma.mentorshipRequest.create({
-      data: {
-        studentId: student.id,
-        mentorId: mentorUsers[0].id,
-        message: "Hi! I'm building UniSphere for my FYP and would love guidance on backend architecture and the job market for backend roles.",
-        status: "ACCEPTED",
-      },
-    });
-    await prisma.mentorshipSession.create({
-      data: {
-        requestId: created.id,
-        proposedById: mentorUsers[0].id,
-        scheduledAt: new Date("2026-09-28T17:00:00Z"),
-        mode: "Online",
-        location: "Google Meet",
-        notes: "First session: project architecture + internship prep.",
-        status: "CONFIRMED",
-      },
-    });
-  }
-
   // ── Sample form submissions + internship applications ──────────────────
   const coordinator = await prisma.user.findUnique({ where: { email: "coordinator@shu.edu.pk" } });
   const reviewerFor = (role: string | null | undefined) =>
@@ -955,7 +900,6 @@ async function main() {
   if (notifCount === 0) {
     await prisma.notification.createMany({
       data: [
-        { userId: student.id, type: "MENTORSHIP", title: "Mentorship request accepted", body: "Engr. Danish Iqbal accepted your mentorship request.", link: "/mentorship" },
         { userId: student.id, type: "RESOURCE", title: "Resource request received", body: "Your GPU request is pending review by the FYP Head.", link: "/resources/my" },
         { userId: student.id, type: "ANNOUNCEMENT", title: "Welcome to UniSphere", body: "Your unified campus portal is live. Explore your timetable and forms.", link: "/dashboard" },
       ],
@@ -1365,11 +1309,11 @@ async function main() {
     }
   }
 
-  console.log("✓ sample complaints / FYP / resource / mentorship flows");
+  console.log("✓ sample complaints / FYP / resource flows");
   console.log("── seed complete ──────────────────────────────");
   console.log("Demo logins (one per role):");
   console.log("  student@shu.edu.pk (S22CSC001) · faculty@shu.edu.pk (FAC001) · coordinator@shu.edu.pk (COORD001)");
-  console.log("  fyphead@shu.edu.pk · mentor@shu.edu.pk · admin@shu.edu.pk");
+  console.log("  fyphead@shu.edu.pk · admin@shu.edu.pk");
   console.log("  + students student2..10@shu.edu.pk · faculty2/3@shu.edu.pk · saadia.karim@shu.edu.pk");
 }
 

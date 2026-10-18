@@ -17,7 +17,6 @@ const TYPE_LABELS: Record<string, string> = {
   COMPLAINT: "Complaints",
   FYP: "FYP",
   RESOURCE: "Resources",
-  MENTORSHIP: "Mentorship",
   INTERNSHIP: "Internships",
   ANNOUNCEMENT: "Announcements",
   SYSTEM: "System",

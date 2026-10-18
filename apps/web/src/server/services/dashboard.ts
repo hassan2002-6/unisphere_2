@@ -12,7 +12,6 @@ import {
   LayoutDashboard,
   MessageSquareWarning,
   ScrollText,
-  Sparkles,
   Users,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -111,8 +110,6 @@ export async function getDashboard(user: User): Promise<DashboardData> {
       return coordinatorDashboard();
     case "FYP_HEAD":
       return fypHeadDashboard();
-    case "MENTOR":
-      return mentorDashboard(user);
     case "ADMIN":
       return adminDashboard();
   }
@@ -898,35 +895,3 @@ async function fypHeadDashboard(): Promise<DashboardData> {
   return { stats, panels };
 }
 
-async function mentorDashboard(user: User): Promise<DashboardData> {
-  const stats: DashboardStat[] = [
-    {
-      label: "Unread notifications",
-      value: await prisma.notification.count({ where: { userId: user.id, readAt: null } }),
-      hint: "In the bell menu",
-      icon: Bell,
-      tone: "primary",
-      href: "/notifications",
-    },
-  ];
-
-  const panels: DashboardPanel[] = [
-    {
-      title: "Assistant",
-      icon: Sparkles,
-      href: "/chat",
-      hrefLabel: "Open AI chat",
-      emptyText: "",
-      items: [
-        {
-          id: "chat",
-          title: "Ask the AI assistant",
-          subtitle: "Grounded answers about timetable, forms and policies",
-          href: "/chat",
-        },
-      ],
-    },
-  ];
-
-  return { stats, panels };
-}

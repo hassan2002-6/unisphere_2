@@ -9,7 +9,6 @@
 | Faculty     | faculty@shu.edu.pk (+ faculty2@, faculty3@, saadia.karim@) | Dashboard (faculty) |
 | Coordinator | coordinator@shu.edu.pk                            | Dashboard (coordinator) |
 | FYP Head    | fyphead@shu.edu.pk                                | Dashboard (FYP head)    |
-| Mentor      | mentor@shu.edu.pk                                 | Standard dashboard (alumni-mentorship console retired from the active portal) |
 | Admin       | admin@shu.edu.pk                                  | Dashboard (admin)       |
 
 > Every role signs in through the same **/sign-in** page. Start as **student@shu.edu.pk**.
@@ -173,7 +172,7 @@
 - [ ] Offline kit ready (docs/offline-demo.md) — laptop hotspot + local Postgres
 - [ ] Screenshots fallback exported (`docs/demo/screenshots/` — `01-landing.png`,
       `01-landing-mobile.png`, `02-sign-in.png` recap the 2026-10 design refresh;
-      `docs/demo/screenshots/app/` holds 69 authenticated full-page captures across all six
-      personas — `student-*` (19), `coordinator-*` (11), `faculty-*` (11), `fyphead-*` (11),
-      `mentor-*` (4), `admin-*` (13); `docs/demo/screenshots/app-mobile/` holds the same
+      `docs/demo/screenshots/app/` holds 67 authenticated full-page captures across all five
+      personas — `student-*` (20), `coordinator-*` (11), `faculty-*` (11), `fyphead-*` (11),
+      `admin-*` (14); `docs/demo/screenshots/app-mobile/` holds the same
       student routes at a 390 px phone viewport)

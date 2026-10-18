@@ -16,7 +16,6 @@ enum Role {
   FACULTY
   COORDINATOR
   FYP_HEAD
-  MENTOR
   ADMIN
 }
 
@@ -77,21 +76,6 @@ enum AllocationStatus {
   REVOKED
 }
 
-enum MentorshipRequestStatus {
-  PENDING
-  ACCEPTED
-  DECLINED
-  CANCELLED
-  COMPLETED
-}
-
-enum MentorshipSessionStatus {
-  PROPOSED
-  CONFIRMED
-  COMPLETED
-  CANCELLED
-}
-
 enum InternshipApplicationStatus {
   APPLIED
   SHORTLISTED
@@ -111,7 +95,6 @@ enum NotificationType {
   COMPLAINT
   FYP
   RESOURCE
-  MENTORSHIP
   INTERNSHIP
   ANNOUNCEMENT
   SYSTEM
@@ -147,7 +130,6 @@ model User {
 
   studentProfile StudentProfile?
   facultyProfile FacultyProfile?
-  mentorProfile  MentorProfile?
 
   formSubmissions        FormSubmission[]        @relation("FormSubmitter")
   formReviews            FormSubmission[]        @relation("FormReviewer")
@@ -163,9 +145,6 @@ model User {
   allocations            Allocation[]            @relation("AllocationActor")
   internshipsPosted      Internship[]            @relation("InternshipPoster")
   internshipApplications InternshipApplication[] @relation("InternshipApplicant")
-  mentorshipAsStudent    MentorshipRequest[]     @relation("MentorshipStudent")
-  mentorshipAsMentor     MentorshipRequest[]     @relation("MentorshipMentor")
-  sessionsProposed       MentorshipSession[]     @relation("SessionProposer")
   chatSessions           ChatSession[]
   notifications          Notification[]
   classes                CourseClass[]           @relation("ClassFaculty")
@@ -212,19 +191,6 @@ model FacultyProfile {
   designation String?
   office      String?
   user        User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-}
-
-model MentorProfile {
-  id               String   @id @default(cuid())
-  userId           String   @unique
-  headline         String
-  company          String?
-  expertise        String[]
-  bio              String?
-  linkedinUrl      String?
-  isApproved       Boolean  @default(false)
-  maxActiveMentees Int      @default(5)
-  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 // ── Schedule ─────────────────────────────────────────────────────────────
@@ -673,39 +639,6 @@ model Allocation {
   resource      Resource         @relation(fields: [resourceId], references: [id])
   lab           Lab?             @relation(fields: [labId], references: [id])
   allocatedBy   User             @relation("AllocationActor", fields: [allocatedById], references: [id])
-
-  @@index([status])
-}
-
-// ── Mentorship ───────────────────────────────────────────────────────────
-model MentorshipRequest {
-  id        String                  @id @default(cuid())
-  studentId String
-  mentorId  String
-  message   String
-  status    MentorshipRequestStatus @default(PENDING)
-  createdAt DateTime                @default(now())
-  updatedAt DateTime                @updatedAt
-  student   User                    @relation("MentorshipStudent", fields: [studentId], references: [id])
-  mentor    User                    @relation("MentorshipMentor", fields: [mentorId], references: [id])
-  sessions  MentorshipSession[]
-
-  @@index([mentorId, status])
-  @@index([studentId, status])
-}
-
-model MentorshipSession {
-  id           String                  @id @default(cuid())
-  requestId    String
-  proposedById String
-  scheduledAt  DateTime
-  mode         String
-  location     String?
-  notes        String?
-  status       MentorshipSessionStatus @default(PROPOSED)
-  createdAt    DateTime                @default(now())
-  request      MentorshipRequest       @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  proposedBy   User                    @relation("SessionProposer", fields: [proposedById], references: [id])
 
   @@index([status])
 }

@@ -204,17 +204,6 @@ export const NAV_BY_ROLE: Record<Role, NavSection[]> = {
       ],
     },
   ],
-  MENTOR: [
-    {
-      title: "Overview",
-      items: [
-        { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-        { label: "Notifications", href: "/notifications", icon: Bell },
-        { label: "Messages", href: "/messages", icon: Mail },
-        { label: "My Profile", href: "/profile", icon: UserCircle },
-      ],
-    },
-  ],
   ADMIN: [
     {
       title: "Overview",

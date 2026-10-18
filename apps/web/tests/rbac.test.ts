@@ -8,7 +8,7 @@ import { NAV_BY_ROLE } from "@/lib/nav";
  * server-side matrix so a regression fails CI.
  */
 
-const ALL_ROLES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "MENTOR", "ADMIN"];
+const ALL_ROLES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "ADMIN"];
 
 const EXPECTED: Record<Role, Capability[]> = {
   STUDENT: [
@@ -60,7 +60,6 @@ const EXPECTED: Record<Role, Capability[]> = {
     "messages.send",
     "audit.view",
   ],
-  MENTOR: ["messages.send"],
   ADMIN: [
     "forms.submit",
     "forms.review",
@@ -123,6 +122,16 @@ const ALL_CAPS: Capability[] = [
   "corrections.manage",
   "admitcards.manage",
 ];
+
+describe("Mentor role removal (§2 master prompt)", () => {
+  it("has no Mentor role — exactly the five supported roles exist", () => {
+    expect(ALL_ROLES).toEqual(["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "ADMIN"]);
+    expect((ROLE_LABELS as Record<string, string>)["MENTOR"]).toBeUndefined();
+    // A removed role holds no capabilities at all — capability checks fail closed.
+    expect(() => can("MENTOR" as Role, "messages.send")).toThrow();
+    expect(() => can("MENTOR" as Role, "fyp.decide")).toThrow();
+  });
+});
 
 describe("RBAC matrix (§8.1)", () => {
   for (const role of ALL_ROLES) {

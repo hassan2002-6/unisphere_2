@@ -49,20 +49,6 @@ describe("status machines (§6.2)", () => {
     expect(canTransition("allocation", "COMPLETED", "REVOKED")).toBe(false);
   });
 
-  it("mentorship request: PENDING decides; ACCEPTED completes", () => {
-    expect(canTransition("mentorshipRequest", "PENDING", "ACCEPTED")).toBe(true);
-    expect(canTransition("mentorshipRequest", "PENDING", "DECLINED")).toBe(true);
-    expect(canTransition("mentorshipRequest", "ACCEPTED", "COMPLETED")).toBe(true);
-    expect(canTransition("mentorshipRequest", "COMPLETED", "CANCELLED")).toBe(false);
-  });
-
-  it("mentorship session: PROPOSED → CONFIRMED → COMPLETED", () => {
-    expect(canTransition("mentorshipSession", "PROPOSED", "CONFIRMED")).toBe(true);
-    expect(canTransition("mentorshipSession", "PROPOSED", "CANCELLED")).toBe(true);
-    expect(canTransition("mentorshipSession", "CONFIRMED", "COMPLETED")).toBe(true);
-    expect(canTransition("mentorshipSession", "COMPLETED", "CANCELLED")).toBe(false);
-  });
-
   it("internship application: SHORTLIST required before ACCEPTED", () => {
     expect(canTransition("internshipApplication", "APPLIED", "REJECTED")).toBe(true);
     expect(canTransition("internshipApplication", "APPLIED", "SHORTLISTED")).toBe(true);

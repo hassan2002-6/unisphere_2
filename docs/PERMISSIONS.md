@@ -8,39 +8,39 @@
 
 ## Matrix
 
-| Capability | Student | Faculty | Coordinator | FYP Head | Mentor | Administrator |
-| --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Submit forms and requests (`forms.submit`) | ✅ | ✅ | ✅ | — | — | ✅ |
-| File complaints (`complaints.submit`) | ✅ | — | — | — | — | — |
-| Apply for an FYP (`fyp.submit`) | ✅ | — | — | — | — | — |
-| Request GPU / lab resources (`resources.request`) | ✅ | — | — | — | — | — |
-| Apply to internships (`internships.apply`) | ✅ | — | — | — | — | — |
-| Submit coursework assignments (`assignments.submit`) | ✅ | — | — | — | — | — |
-| Use the AI assistant (`chat.use`) | ✅ | — | — | — | — | — |
-| Review form submissions (`forms.review`) | — | ✅ | ✅ | ✅ | — | ✅ |
-| Handle complaints (`complaints.manage`) | — | ✅ | ✅ | — | — | ✅ |
-| Configure complaint categories and routing (`complaints.route`) | — | — | — | — | — | ✅ |
-| Decide FYP applications & assign supervisors (`fyp.decide`) | — | — | — | ✅ | — | ✅ |
-| Manage resource requests and allocations (`resources.manage`) | — | — | — | ✅ | — | ✅ |
-| Manage inventory (`inventory.manage`) | — | — | — | ✅ | — | ✅ |
-| Publish internships (`internships.post`) | — | — | ✅ | ✅ | — | ✅ |
-| Send broadcasts (`broadcast`) | — | — | ✅ | ✅ | — | ✅ |
-| View operational reports (`reports.view`) | — | ✅ | ✅ | ✅ | — | ✅ |
-| View scheduling clashes (`clashes.view`) | — | — | ✅ | — | — | ✅ |
-| Resolve scheduling clashes (`clashes.manage`) | — | — | ✅ | — | — | ✅ |
-| Edit the class timetable (`timetable.manage`) | — | — | ✅ | — | — | ✅ |
-| Mark attendance (`attendance.manage`) | — | ✅ | — | — | — | ✅ |
-| Enter marks and publish results (`marks.manage`) | — | ✅ | — | — | — | ✅ |
-| Create assignments and grade submissions (`assignments.manage`) | — | ✅ | — | — | — | ✅ |
-| Search student records (`students.search`) | — | ✅ | ✅ | ✅ | — | ✅ |
-| Send internal messages (`messages.send`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Read the audit log (`audit.view`) | — | — | ✅ | ✅ | — | ✅ |
-| Manage users and roles (`users.manage`) | — | — | — | — | — | ✅ |
-| Manage the AI assistant's knowledge base (`knowledge.manage`) | — | — | — | — | — | ✅ |
-| Manage user profile photos (`profiles.manage`) | — | — | — | — | — | ✅ |
-| Request corrections to student records (`corrections.request`) | — | ✅ | ✅ | — | — | ✅ |
-| Review and apply data correction requests (`corrections.manage`) | — | — | — | — | — | ✅ |
-| Configure admit-card eligibility and issue previews (`admitcards.manage`) | — | — | — | — | — | ✅ |
+| Capability | Student | Faculty | Coordinator | FYP Head | Administrator |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Submit forms and requests (`forms.submit`) | ✅ | ✅ | ✅ | — | ✅ |
+| File complaints (`complaints.submit`) | ✅ | — | — | — | — |
+| Apply for an FYP (`fyp.submit`) | ✅ | — | — | — | — |
+| Request GPU / lab resources (`resources.request`) | ✅ | — | — | — | — |
+| Apply to internships (`internships.apply`) | ✅ | — | — | — | — |
+| Submit coursework assignments (`assignments.submit`) | ✅ | — | — | — | — |
+| Use the AI assistant (`chat.use`) | ✅ | — | — | — | — |
+| Review form submissions (`forms.review`) | — | ✅ | ✅ | ✅ | ✅ |
+| Handle complaints (`complaints.manage`) | — | ✅ | ✅ | — | ✅ |
+| Configure complaint categories and routing (`complaints.route`) | — | — | — | — | ✅ |
+| Decide FYP applications & assign supervisors (`fyp.decide`) | — | — | — | ✅ | ✅ |
+| Manage resource requests and allocations (`resources.manage`) | — | — | — | ✅ | ✅ |
+| Manage inventory (`inventory.manage`) | — | — | — | ✅ | ✅ |
+| Publish internships (`internships.post`) | — | — | ✅ | ✅ | ✅ |
+| Send broadcasts (`broadcast`) | — | — | ✅ | ✅ | ✅ |
+| View operational reports (`reports.view`) | — | ✅ | ✅ | ✅ | ✅ |
+| View scheduling clashes (`clashes.view`) | — | — | ✅ | — | ✅ |
+| Resolve scheduling clashes (`clashes.manage`) | — | — | ✅ | — | ✅ |
+| Edit the class timetable (`timetable.manage`) | — | — | ✅ | — | ✅ |
+| Mark attendance (`attendance.manage`) | — | ✅ | — | — | ✅ |
+| Enter marks and publish results (`marks.manage`) | — | ✅ | — | — | ✅ |
+| Create assignments and grade submissions (`assignments.manage`) | — | ✅ | — | — | ✅ |
+| Search student records (`students.search`) | — | ✅ | ✅ | ✅ | ✅ |
+| Send internal messages (`messages.send`) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Read the audit log (`audit.view`) | — | — | ✅ | ✅ | ✅ |
+| Manage users and roles (`users.manage`) | — | — | — | — | ✅ |
+| Manage the AI assistant's knowledge base (`knowledge.manage`) | — | — | — | — | ✅ |
+| Manage user profile photos (`profiles.manage`) | — | — | — | — | ✅ |
+| Request corrections to student records (`corrections.request`) | — | ✅ | ✅ | — | ✅ |
+| Review and apply data correction requests (`corrections.manage`) | — | — | — | — | ✅ |
+| Configure admit-card eligibility and issue previews (`admitcards.manage`) | — | — | — | — | ✅ |
 
 ## Per-role capability lists
 
@@ -97,10 +97,6 @@
 - Send internal messages (`messages.send`)
 - Read the audit log (`audit.view`)
 
-### Mentor (`MENTOR`)
-
-- Send internal messages (`messages.send`)
-
 ### Administrator (`ADMIN`)
 
 - Submit forms and requests (`forms.submit`)
@@ -139,5 +135,5 @@
 - **Delete/archive**: academic records are archived/retired (form templates,
   users via deactivation, inventory) rather than hard-deleted; complaint and
   notification cleanup only happens through record edits.
-- MENTOR retains a standard dashboard only — the alumni-mentorship workflow is
-  retired from the active portal (DB models kept).
+- The Mentor role and the alumni-mentorship workflow were removed from the project
+  entirely (role enum, module, routes, scripts and data) — see FINAL-REPORT §16.

@@ -111,11 +111,6 @@ const PERSONAS = [
     ],
   },
   {
-    persona: "mentor",
-    email: "mentor@shu.edu.pk",
-    pages: ["/dashboard", "/notifications", "/messages", "/profile"],
-  },
-  {
     persona: "admin",
     email: "admin@shu.edu.pk",
     pages: [

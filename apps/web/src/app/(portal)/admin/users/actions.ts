@@ -16,7 +16,7 @@ import {
 } from "@/server/services/accounts";
 import { ServiceError } from "@/server/services/forms";
 
-const ROLES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "MENTOR", "ADMIN"];
+const ROLES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "ADMIN"];
 
 /**
  * Role changes are admin-only (users.manage). The new role is validated

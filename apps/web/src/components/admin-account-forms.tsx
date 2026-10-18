@@ -26,7 +26,6 @@ const ROLES = [
   ["FACULTY", "Faculty"],
   ["COORDINATOR", "Course Coordinator"],
   ["FYP_HEAD", "FYP Head"],
-  ["MENTOR", "Mentor"],
   ["ADMIN", "Administrator"],
 ] as const;
 
@@ -149,7 +148,7 @@ export function CsvImportForm() {
         <code className="rounded bg-muted px-1.5 py-0.5">
           name,email,role,department,program,batch,semester,section,id
         </code>{" "}
-        — role is one of STUDENT, FACULTY, COORDINATOR, FYP_HEAD, MENTOR, ADMIN. Each row is validated on its own.
+        — role is one of STUDENT, FACULTY, COORDINATOR, FYP_HEAD, ADMIN. Each row is validated on its own.
       </p>
       <textarea
         name="csv"

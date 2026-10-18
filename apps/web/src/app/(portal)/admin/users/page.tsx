@@ -18,7 +18,7 @@ import { roleChangeAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
-const ROLE_VALUES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "MENTOR", "ADMIN"];
+const ROLE_VALUES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "ADMIN"];
 
 type UserRow = {
   id: string;
@@ -181,7 +181,7 @@ export default async function AdminUsersPage({
             <summary className="cursor-pointer text-sm font-semibold">
               Create an account{" "}
               <span className="font-normal text-muted-foreground">
-                — student, faculty, coordinator, FYP Head, mentor or admin
+                — student, faculty, coordinator, FYP Head or admin
               </span>
             </summary>
             <div className="mt-4">

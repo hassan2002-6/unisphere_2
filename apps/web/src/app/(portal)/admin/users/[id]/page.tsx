@@ -16,7 +16,7 @@ import { roleChangeAction } from "../actions";
 
 export const dynamic = "force-dynamic";
 
-const ROLE_VALUES = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "MENTOR", "ADMIN"] as const;
+const ROLE_VALUES = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "ADMIN"] as const;
 
 /** One account in full: identity, corrections, status, recovery, history (§5). */
 export default async function AdminUserDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -25,7 +25,7 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
 
   const user = await prisma.user.findUnique({
     where: { id },
-    include: { studentProfile: true, facultyProfile: true, mentorProfile: true },
+    include: { studentProfile: true, facultyProfile: true },
   });
   if (!user) notFound();
 

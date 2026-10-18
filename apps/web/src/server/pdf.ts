@@ -245,7 +245,6 @@ const ROLE_LABEL: Record<string, string> = {
   FACULTY: "Faculty",
   COORDINATOR: "Coordinator",
   FYP_HEAD: "FYP Head",
-  MENTOR: "Mentor",
   ADMIN: "Administrator",
 };
 
