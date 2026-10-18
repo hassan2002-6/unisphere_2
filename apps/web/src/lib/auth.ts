@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { prisma, type User } from "./db";
@@ -13,7 +14,7 @@ import { can, type Capability } from "./rbac";
  *  3. else auto-provision a STUDENT row (set AUTO_PROVISION="false" to
  *     hard-disable; portal pages then show "not provisioned").
  */
-export async function getCurrentUser(): Promise<User | null> {
+export const getCurrentUser = cache(async (): Promise<User | null> => {
   const { userId } = await auth();
   if (!userId) return null;
 
@@ -39,16 +40,20 @@ export async function getCurrentUser(): Promise<User | null> {
       role: "STUDENT",
     },
   });
-}
+});
 
-/** Portal pages: require a signed-in user with a DB row. */
-export async function requireUser(): Promise<User> {
+/**
+ * Portal pages: require a signed-in user with a DB row.
+ * `cache()`d so a layout + page + nested components in one request share a
+ * single session/DB lookup (no duplicate queries on refresh).
+ */
+export const requireUser = cache(async (): Promise<User> => {
   if (!process.env.DATABASE_URL) redirect("/setup-needed");
   const user = await getCurrentUser();
   if (!user) redirect("/not-provisioned");
   if (!user.isActive) redirect("/account-disabled");
   return user;
-}
+});
 
 /** Handlers/pages that need a specific capability (plan §8.1). */
 export async function requireCapability(capability: Capability): Promise<User> {

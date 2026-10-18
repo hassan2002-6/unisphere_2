@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { prisma } from "@/lib/db";
 import type { User } from "@unisphere/db";
 import { resolveRecipientSelection } from "@/lib/message-policy";
@@ -181,7 +182,7 @@ export async function getConversation(user: User, conversationId: string) {
 }
 
 /** Unread messages for the badge: messages in my conversations I haven't seen. */
-export async function getUnreadMessageCount(user: User): Promise<number> {
+export const getUnreadMessageCount = cache(async (user: User): Promise<number> => {
   const rows = await prisma.$queryRawUnsafe<{ count: number }[]>(
     `SELECT count(*)::int AS count
        FROM "Message" m
@@ -191,7 +192,7 @@ export async function getUnreadMessageCount(user: User): Promise<number> {
     user.id,
   );
   return rows[0]?.count ?? 0;
-}
+});
 
 /** Mark every message in a conversation as read for me (read receipt). */
 export async function markConversationRead(user: User, conversationId: string): Promise<boolean> {

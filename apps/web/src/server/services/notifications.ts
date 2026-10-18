@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { prisma } from "@/lib/db";
 import type { NotificationType, Prisma, Role } from "@unisphere/db";
 
@@ -40,9 +41,9 @@ export async function broadcast(
   return notifyRole(role, { ...input, type: "ANNOUNCEMENT" }, db);
 }
 
-export async function getUnreadCount(userId: string): Promise<number> {
+export const getUnreadCount = cache(async (userId: string): Promise<number> => {
   return prisma.notification.count({ where: { userId, readAt: null } });
-}
+});
 
 export async function listNotifications(
   userId: string,
