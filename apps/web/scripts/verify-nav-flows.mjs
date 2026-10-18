@@ -421,16 +421,24 @@ async function main() {
         (await js(s.cdp, `document.querySelector('#subject').value.includes("Nav verify") && document.querySelector('textarea[name="body"]').value.length > 10`)) === true,
       );
       await js(s.cdp, `(() => { [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Send message'))?.click(); return true; })()`);
-      let threadPath = await waitPathStarts(s.cdp, "/messages/", 100);
-      if (threadPath === "/messages/new") {
-        // A click that landed mid-render can be swallowed — a real user would simply press again.
-        console.log("  retry  send");
-        await js(s.cdp, `(() => { [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Send message'))?.click(); return true; })()`);
-        threadPath = await waitPathStarts(s.cdp, "/messages/", 160);
+      // NB: "/messages/".startsWith matches the composer's own "/messages/new" — the thread
+      // wait must explicitly exclude it (a server action under load can take a few seconds).
+      let threadPath = "";
+      for (let i = 0; i < 240; i++) {
+        await sleep(250);
+        threadPath = await js(s.cdp, "location.pathname");
+        if (threadPath.startsWith("/messages/") && threadPath !== "/messages/new") break;
       }
       const sentCount = await js(s.cdp, "new URLSearchParams(location.search).get('sent')");
       check("sending lands on the conversation thread with the delivery count", threadPath.startsWith("/messages/") && threadPath !== "/messages/new" && sentCount === "2", `${threadPath}?sent=${sentCount}`);
-      const threadText = await js(s.cdp, "document.body.innerText");
+      // Client-side navigation flips the path before the RSC payload paints — wait for the
+      // thread's own content (the subject marker) before judging what it shows.
+      let threadText = "";
+      for (let i = 0; i < 120; i++) {
+        await sleep(250);
+        threadText = await js(s.cdp, "document.body.innerText");
+        if (threadText.includes(marker)) break;
+      }
       const threadUpper = threadText.toUpperCase();
       check(
         "the thread shows the subject, body and both audiences",

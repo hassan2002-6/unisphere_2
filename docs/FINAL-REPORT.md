@@ -356,6 +356,41 @@ non-privileged outcome), `20261018212957_add_profile_contact_fields`,
 `20261018224954_class_coordinator_scope`, `20261018231000_multi_recipient_conversations` — all
 applied to the live Neon database and replayable from scratch.
 
+### W8 verification results — final numbers (2026-10-19)
+
+| Gate | Result |
+| --- | --- |
+| `bun run test` (vitest) | **480 passed / 0 failed** |
+| `bun run scripts/test-workflows.ts` (E2E, live DB) | **220 passed / 0 failed** |
+| `bun run verify:ui` (real browser: sign-in + §5 photo policy) | **46 passed / 0 failed** |
+| `bun run verify:nav` (real browser: nav × 5 roles = 95 targets, Back/Forward, Messages To+CC send, import wizard, 390 px) | **30 passed / 0 failed** |
+| `python scripts/audit-navigation.py` | 95 nav/link entries — 0 dead, 0 nav-invalid |
+| `bunx tsc --noEmit` / `bunx oxlint` | clean |
+| Production build | ✓ (the browser suites ran against `next start` on it) |
+| AI eval (`scripts/eval-ai.ts`) | 38/38 (last full run; CommandCode `deepseek/deepseek-v4.1-flash`) |
+| Captures | all five personas re-captured (`docs/demo/screenshots/app/`, 56 pages refreshed) + suite evidence shots in `docs/demo/screenshots/verify/` |
+
+**Two real defects found by the new browser suites and fixed this round:**
+
+1. **The import wizard could not be filled at all** (`b51bafc`). The form carried
+   `onChange={reset}` where `reset()` cleared the file input and the `file`/`pasted`
+   state — and change events bubble from the very inputs the admin is typing into, so
+   every keystroke and file pick was undone instantly. The form-level handler now only
+   invalidates *results* (hides a stale preview, clears the applied-import report); the
+   inputs are untouched, and an explicit “start over” action is the only thing that
+   clears them. A service-level E2E could never see this — only a browser clicking
+   through the wizard can.
+2. **Two guard-scan tests flaked under load** (`511e1a2`). The whole-tree walks in
+   `security.test.ts` blew vitest's 5 s default when a browser suite ran alongside
+   them; they assert static guards, so they now get a 30 s budget.
+
+Honest note on the suite: `verify:nav`’s own message-thread checks initially failed for
+two environment-independent reasons worth recording — (“/messages/”.startsWith matches
+the composer’s own “/messages/new”, so the thread wait returned instantly, and the
+client-side route paints its content after the path flips). The suite now waits for the
+thread path *excluding* the composer and for the thread’s own content before asserting;
+final run: 30/30.
+
 ### §21 — next steps (Roman Urdu)
 
 `docs/ROMAN-URDU-HANDOVER.md` § "Ab kya band hai" (blocked items + exact fixes) and
