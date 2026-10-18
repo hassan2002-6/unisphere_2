@@ -14,6 +14,7 @@ import {
   setAccountActive,
   updateAccountInfo,
 } from "@/server/services/accounts";
+import { removeAvatar, setAvatar } from "@/server/services/profiles";
 import { ServiceError } from "@/server/services/forms";
 
 const ROLES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "ADMIN"];
@@ -184,6 +185,10 @@ export async function updateAccountInfoAction(formData: FormData): Promise<Accou
       program: optional(formData, "program"),
       designation: formData.has("designation") ? text(formData, "designation") : undefined,
       office: formData.has("office") ? text(formData, "office") : undefined,
+      phone: formData.has("phone") ? text(formData, "phone") : undefined,
+      personalEmail: formData.has("personalEmail") ? text(formData, "personalEmail") : undefined,
+      address: formData.has("address") ? text(formData, "address") : undefined,
+      officeHours: formData.has("officeHours") ? text(formData, "officeHours") : undefined,
     });
     revalidatePath("/admin/users");
     revalidatePath(`/admin/users/${userId}`);
@@ -192,6 +197,47 @@ export async function updateAccountInfoAction(formData: FormData): Promise<Accou
     return {
       ok: false,
       message: error instanceof ServiceError ? error.message : "Could not update the account.",
+    };
+  }
+}
+
+/**
+ * §5: a student's official photograph is administrator-managed. Admins set or
+ * clear it from the account page; the service re-checks the rule server-side.
+ * The image itself is never echoed anywhere by this action.
+ */
+export async function adminSetAvatarAction(formData: FormData): Promise<AccountActionState> {
+  const me = await requireCapability("users.manage");
+  const userId = text(formData, "userId");
+  const file = formData.get("photo");
+  try {
+    if (!(file instanceof File) || file.size === 0) {
+      throw new ServiceError("validation_error", "Choose a photo file first", 422);
+    }
+    await setAvatar(userId, me, { name: file.name, data: Buffer.from(await file.arrayBuffer()) });
+    revalidatePath(`/admin/users/${userId}`);
+    revalidatePath("/admin/users");
+    return { ok: true, message: "Official photograph updated, stored in the database and recorded in the audit trail." };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof ServiceError ? error.message : "Could not update the photograph.",
+    };
+  }
+}
+
+export async function adminRemoveAvatarAction(formData: FormData): Promise<AccountActionState> {
+  const me = await requireCapability("users.manage");
+  const userId = text(formData, "userId");
+  try {
+    await removeAvatar(userId, me);
+    revalidatePath(`/admin/users/${userId}`);
+    revalidatePath("/admin/users");
+    return { ok: true, message: "Photograph removed — the default initials avatar is used again." };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof ServiceError ? error.message : "Could not remove the photograph.",
     };
   }
 }

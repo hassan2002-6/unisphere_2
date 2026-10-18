@@ -64,7 +64,7 @@ import {
 import { createComplaintCategory, upsertComplaintRoute } from "@/server/services/complaints-admin";
 import { decideSubmission, getSubmissionAttachment, getSubmissionPdfData, resubmitForm, submitForm } from "@/server/services/forms";
 import { ServiceError } from "@/server/services/forms";
-import { getAvatarImage, removeAvatar, setAvatar } from "@/server/services/profiles";
+import { getAvatarImage, removeAvatar, setAvatar, updateOwnProfile } from "@/server/services/profiles";
 import { getAdmitCardRule, getEligibility, missingPrerequisites, setAdmitCardRule } from "@/server/services/admit-cards";
 import { createCorrectionRequest, decideCorrection, listCorrectionRequests } from "@/server/services/corrections";
 import { renderSubmissionPdf } from "@/server/pdf";
@@ -909,25 +909,61 @@ async function main() {
     ok("corrected submission can then be approved", approved.status === "APPROVED");
   }
 
-  // ── 17. Profile photo persists (spec §14.12) ─────────────────────────────
-  console.log("\n17. Profile photo persistence");
+  // ── 17. Profile photo policy + persistence (spec §14.12, §19-4) ──────────
+  console.log("\n17. Profile photo policy + persistence");
   const pngBytes = Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     Buffer.alloc(32, 1),
   ]);
-  await setAvatar(student.id, student, { name: "e2e-avatar.png", data: pngBytes });
-  const afterSet = await prisma.user.findUniqueOrThrow({ where: { id: student.id }, select: { avatarMime: true, avatarData: true } });
-  ok("avatar stored in the database (png)", afterSet.avatarMime === "image/png" && (afterSet.avatarData?.length ?? 0) === pngBytes.length);
-  const fetched = await getAvatarImage(student.id);
-  ok("avatar readable after a fresh load", fetched !== null && fetched.mime === "image/png");
-  await expectThrow("a non-image is rejected", async () =>
-    setAvatar(student.id, student, { name: "fake.png", data: Buffer.from("MZ definitely not an image") }),
+  // §5/§19-4: a student's official photograph is administrator-managed only.
+  await expectThrow("a student cannot change their own official photograph", async () =>
+    setAvatar(student.id, student, { name: "e2e-avatar.png", data: pngBytes }),
+  );
+  await expectThrow("faculty cannot change a student's photograph", async () =>
+    setAvatar(student.id, faculty, { name: "e2e-avatar.png", data: pngBytes }),
   );
   await expectThrow("another student cannot change your photo", async () =>
     setAvatar(student.id, student2, { name: "x.png", data: pngBytes }),
   );
-  await removeAvatar(student.id, student);
-  ok("avatar removed cleanly", (await prisma.user.findUniqueOrThrow({ where: { id: student.id }, select: { avatarMime: true } })).avatarMime === null);
+  // The administrator can — that is the supported workflow.
+  await setAvatar(student.id, admin, { name: "e2e-avatar.png", data: pngBytes });
+  const afterSet = await prisma.user.findUniqueOrThrow({ where: { id: student.id }, select: { avatarMime: true, avatarData: true } });
+  ok("admin-set student photograph stored in the database (png)", afterSet.avatarMime === "image/png" && (afterSet.avatarData?.length ?? 0) === pngBytes.length);
+  const fetched = await getAvatarImage(student.id);
+  ok("photograph readable after a fresh load", fetched !== null && fetched.mime === "image/png");
+  await expectThrow("a non-image is rejected", async () =>
+    setAvatar(student.id, admin, { name: "fake.png", data: Buffer.from("MZ definitely not an image") }),
+  );
+  // Staff self-service still works (faculty sets/clears their own photo).
+  await setAvatar(faculty.id, faculty, { name: "e2e-faculty.png", data: pngBytes });
+  ok(
+    "staff may manage their own photograph",
+    (await prisma.user.findUniqueOrThrow({ where: { id: faculty.id }, select: { avatarMime: true } })).avatarMime === "image/png",
+  );
+  await removeAvatar(faculty.id, faculty);
+  await expectThrow("a student cannot remove an official photograph either", async () => removeAvatar(student.id, student));
+  await removeAvatar(student.id, admin);
+  ok("admin removal restores the default avatar", (await prisma.user.findUniqueOrThrow({ where: { id: student.id }, select: { avatarMime: true } })).avatarMime === null);
+
+  // §5/§19-3: students cannot edit protected official fields (server-side).
+  await expectThrow("a student cannot self-edit their department", async () =>
+    updateOwnProfile(student, { department: "No Longer Computing" } as never),
+  );
+  await expectThrow("a student cannot self-edit their programme", async () =>
+    updateOwnProfile(student, { program: "BSSE" } as never),
+  );
+  const editedStudent = await updateOwnProfile(student, { phone: "+92 300 0000000" });
+  ok(
+    "a student can edit permitted personal fields (phone)",
+    (await prisma.studentProfile.findUniqueOrThrow({ where: { userId: student.id }, select: { phone: true } })).phone === "+92 300 0000000" &&
+      editedStudent.id === student.id,
+  );
+  const profileAudit = await prisma.auditLog.findFirst({
+    where: { entityId: student.id, action: "profile.update" },
+    orderBy: { createdAt: "desc" },
+  });
+  ok("the permitted change is audited with before/after values", Boolean(profileAudit?.meta));
+  await prisma.studentProfile.update({ where: { userId: student.id }, data: { phone: null } });
 
   // ── 18. Multi-recipient complaint: To acts, CC is read-only (goal §8) ────
   console.log("\n18. Multi-recipient complaint (To + CC)");

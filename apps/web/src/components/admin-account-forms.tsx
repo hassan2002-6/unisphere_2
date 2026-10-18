@@ -1,8 +1,10 @@
 "use client";
 
-import { useActionState, useState } from "react";
-import { CheckCircle2, Copy, KeyRound, Loader2, ShieldOff, ShieldCheck } from "lucide-react";
+import { useActionState, useRef, useState } from "react";
+import { CheckCircle2, Copy, ImageUp, KeyRound, Loader2, ShieldOff, ShieldCheck, Trash2 } from "lucide-react";
 import {
+  adminRemoveAvatarAction,
+  adminSetAvatarAction,
   createAccountAction,
   importAccountsAction,
   recoveryLinkAction,
@@ -10,6 +12,7 @@ import {
   updateAccountInfoAction,
   type AccountActionState,
 } from "@/app/(portal)/admin/users/actions";
+import { UserAvatar } from "@/components/user-avatar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -225,7 +228,76 @@ export type EditableAccount = {
   program: string;
   designation: string;
   office: string;
+  phone: string;
+  personalEmail: string;
+  address: string;
+  officeHours: string;
 };
+
+/**
+ * §5: only administrators change a student's official photograph. Uploads go
+ * through the same validated service as self-service photos; the university
+ * database is the storage and every change lands in the audit trail.
+ */
+export function AdminPhotoCard({
+  userId,
+  name,
+  hasAvatar,
+  version,
+}: {
+  userId: string;
+  name: string;
+  hasAvatar: boolean;
+  version?: number | null;
+}) {
+  const [uploadState, uploadAction] = useActionState<AccountActionState | null, FormData>(
+    async (_prev, formData) => adminSetAvatarAction(formData),
+    null,
+  );
+  const [removeState, removeAction] = useActionState<AccountActionState | null, FormData>(
+    async (_prev, formData) => adminRemoveAvatarAction(formData),
+    null,
+  );
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-4">
+        <UserAvatar name={name} userId={userId} hasAvatar={hasAvatar} version={version} size={64} />
+        <p className="text-[13px] text-muted-foreground">
+          {hasAvatar ? "Official photograph on file." : "No photograph — the default initials avatar is shown."} Only administrators
+          can change a student&apos;s official photograph; every change is recorded in the account history.
+        </p>
+      </div>
+      <form action={uploadAction} className="flex flex-col gap-2 sm:flex-row sm:items-end">
+        <input type="hidden" name="userId" value={userId} />
+        <label className="flex-1 space-y-1 text-[13px] font-medium">
+          {hasAvatar ? "Replace the photograph" : "Upload a photograph"}
+          <input
+            ref={fileRef}
+            name="photo"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            required
+            className="block w-full text-[13px] text-muted-foreground file:mr-3 file:cursor-pointer file:rounded-md file:border file:border-border file:bg-secondary file:px-3 file:py-1.5 file:text-[13px] file:font-medium file:text-foreground hover:file:bg-accent"
+          />
+        </label>
+        <SubmitButton variant="secondary" pendingLabel="Uploading…">
+          <ImageUp className="mr-1.5 h-4 w-4" /> Save photo
+        </SubmitButton>
+      </form>
+      {hasAvatar ? (
+        <form action={removeAction}>
+          <input type="hidden" name="userId" value={userId} />
+          <Button type="submit" variant="outline" size="sm">
+            <Trash2 className="mr-1.5 h-3.5 w-3.5" /> Remove photograph
+          </Button>
+        </form>
+      ) : null}
+      <Result state={uploadState ?? removeState} />
+    </div>
+  );
+}
 
 export function EditAccountForm({ account }: { account: EditableAccount }) {
   const [state, formAction] = useActionState<AccountActionState | null, FormData>(
@@ -279,6 +351,25 @@ export function EditAccountForm({ account }: { account: EditableAccount }) {
             </label>
           </>
         ) : null}
+        <label className="space-y-1 text-[13px] font-medium">
+          Phone
+          <Input name="phone" defaultValue={account.phone} placeholder="+92 3xx xxx xxxx" />
+        </label>
+        <label className="space-y-1 text-[13px] font-medium">
+          Personal email
+          <Input name="personalEmail" type="email" defaultValue={account.personalEmail} placeholder="name@example.com" />
+        </label>
+        {isStudent ? (
+          <label className="space-y-1 text-[13px] font-medium">
+            Postal address
+            <Input name="address" defaultValue={account.address} />
+          </label>
+        ) : (
+          <label className="space-y-1 text-[13px] font-medium">
+            Office hours
+            <Input name="officeHours" defaultValue={account.officeHours} placeholder="e.g. Mon–Thu, 11:00–13:00" />
+          </label>
+        )}
       </div>
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <CheckCircle2 className="h-3.5 w-3.5" /> Changes are recorded in the account history with your name.

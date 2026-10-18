@@ -1,8 +1,11 @@
-import { BadgeCheck, IdCard, Mail, ShieldCheck, UserCircle } from "lucide-react";
+import { BadgeCheck, History, IdCard, Mail, ShieldCheck, UserCircle } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { CAPABILITY_LABELS, capabilitiesFor, ROLE_LABELS } from "@/lib/rbac";
 import { prisma } from "@/lib/db";
+import { listAudit } from "@/server/services/audit";
+import { renderChangeDetail } from "@/lib/audit-format";
 import { PageHeader } from "@/components/page-header";
+import { ProfileDetailsCard } from "@/components/profile-details-card";
 import { ProfilePhotoCard } from "@/components/profile-photo-card";
 import { UserAvatar } from "@/components/user-avatar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -36,9 +39,10 @@ export default async function ProfilePage({
   // The university ID + the role-specific record attached to it.
   let student: Awaited<ReturnType<typeof loadStudent>> | null = null;
   let faculty: Awaited<ReturnType<typeof loadFaculty>> | null = null;
+  let history: Awaited<ReturnType<typeof loadProfileHistory>> = [];
   let dbError = false;
   try {
-    [student, faculty] = await Promise.all([loadStudent(user.id), loadFaculty(user.id)]);
+    [student, faculty, history] = await Promise.all([loadStudent(user.id), loadFaculty(user.id), loadProfileHistory(user.id)]);
   } catch {
     dbError = true;
   }
@@ -70,7 +74,7 @@ export default async function ProfilePage({
       {sp.saved ? (
         <Alert variant="success">
           <AlertTitle>Profile updated</AlertTitle>
-          <AlertDescription>Your name and department are saved.</AlertDescription>
+          <AlertDescription>Your permitted personal details are saved and the change is recorded in your profile history.</AlertDescription>
         </Alert>
       ) : null}
       {sp.photo ? (
@@ -91,6 +95,18 @@ export default async function ProfilePage({
         userId={user.id}
         hasAvatar={Boolean(user.avatarMime)}
         version={user.avatarUpdatedAt?.getTime() ?? null}
+        managedByAdmin={user.role === "STUDENT"}
+      />
+
+      <ProfileDetailsCard
+        role={user.role}
+        values={{
+          name: user.name,
+          phone: student?.phone ?? faculty?.phone ?? null,
+          personalEmail: student?.personalEmail ?? faculty?.personalEmail ?? null,
+          address: student?.address ?? null,
+          officeHours: faculty?.officeHours ?? null,
+        }}
       />
 
       <section className="grid items-start gap-4 lg:grid-cols-2">
@@ -199,6 +215,35 @@ export default async function ProfilePage({
       </section>
 
       <Card className="gap-0 overflow-hidden py-0">
+        <CardHeader className="border-b px-5 py-3.5">
+          <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+            <History className="h-4 w-4 text-muted-foreground" />
+            Profile history
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-5">
+          {history.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No profile changes recorded yet.</p>
+          ) : (
+            <ul className="divide-y">
+              {history.map((entry) => (
+                <li key={entry.id} className="flex flex-col gap-0.5 py-2.5 first:pt-0 last:pb-0">
+                  <p className="text-[13px]">{entry.summary ?? entry.action}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {entry.createdAt.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}
+                    {entry.actor && entry.actor.id !== user.id ? ` · by ${entry.actor.name}` : ""}
+                  </p>
+                  {renderChangeDetail(entry.meta) ? (
+                    <p className="font-mono text-xs text-muted-foreground">{renderChangeDetail(entry.meta)}</p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="gap-0 overflow-hidden py-0">
         <CardHeader className="flex-row items-center justify-between gap-2 border-b px-5 py-3.5">
           <CardTitle className="flex items-center gap-2 text-sm font-semibold">
             <ShieldCheck className="h-4 w-4 text-muted-foreground" />
@@ -241,10 +286,19 @@ async function loadStudent(userId: string) {
     batch: profile?.batch ?? null,
     semester: profile?.semester ?? null,
     section: profile?.section ?? null,
+    phone: profile?.phone ?? null,
+    personalEmail: profile?.personalEmail ?? null,
+    address: profile?.address ?? null,
     activeCourses,
     fypCount: count,
     supervisor: fyp?.supervisor?.name ?? null,
   };
+}
+
+/** W2 §5: who changed important fields, when, and what changed (own record). */
+async function loadProfileHistory(userId: string) {
+  const rows = await listAudit({ actorId: userId, take: 40 });
+  return rows.filter((r) => r.action.startsWith("profile.")).slice(0, 10);
 }
 
 async function loadFaculty(userId: string) {
@@ -254,7 +308,15 @@ async function loadFaculty(userId: string) {
     prisma.fypApplication.count({ where: { supervisorId: userId } }),
   ]);
   if (!profile && courses === 0 && supervised === 0) return null;
-  return { designation: profile?.designation ?? null, office: profile?.office ?? null, courses, supervised };
+  return {
+    designation: profile?.designation ?? null,
+    office: profile?.office ?? null,
+    phone: profile?.phone ?? null,
+    personalEmail: profile?.personalEmail ?? null,
+    officeHours: profile?.officeHours ?? null,
+    courses,
+    supervised,
+  };
 }
 
 

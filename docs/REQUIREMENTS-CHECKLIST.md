@@ -28,10 +28,13 @@ Status key: **DONE** = implemented + tested · **NEW** = implemented this goal r
 - DONE — `AUTO_PROVISION="false"`; no public self-signup.
 
 ## §4 Profile photos, all five roles
-- DONE — Upload/change own photo (header + profile + dashboard), content-sniffed
-  (magic bytes), size-capped, stored as DB `Bytes` (persistent, not localStorage),
-  served via auth-checked route, default avatar, cross-device persistence
-  (E2E section 17). Admin can remove a photo via account management.
+- DONE — Staff self-service upload/change/remove (header + profile + dashboard),
+  content-sniffed (magic bytes), size-capped, stored as DB `Bytes` (persistent,
+  not localStorage), served via auth-checked route, default avatar, cross-device
+  persistence (E2E section 17). **Students' official photographs are
+  administrator-managed** (W2 §5): students see them read-only, faculty cannot
+  change them, admins upload/remove from the account page — service-enforced,
+  audited.
 
 ## §5 Student admission + institutional IDs
 - DONE — Admin: create individual account; validated CSV import with per-row error

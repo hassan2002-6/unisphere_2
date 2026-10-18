@@ -3,7 +3,8 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
-import { MAX_AVATAR_BYTES, removeAvatar, setAvatar, updateOwnProfile } from "@/server/services/profiles";
+import { SELF_FIELDS } from "@/lib/profile-policy";
+import { MAX_AVATAR_BYTES, removeAvatar, setAvatar, updateOwnProfile, type ProfileEdit } from "@/server/services/profiles";
 import { ServiceError } from "@/server/services/forms";
 
 function backToProfile(params: string): never {
@@ -13,11 +14,14 @@ function backToProfile(params: string): never {
 
 export async function updateProfileAction(formData: FormData) {
   const user = await requireUser();
+  // Only fields actually present in the submitted form are forwarded; the
+  // service re-checks each against the §5 field policy and refuses the rest.
+  const patch: ProfileEdit = {};
+  for (const field of SELF_FIELDS) {
+    if (formData.has(field)) patch[field] = String(formData.get(field) ?? "");
+  }
   try {
-    await updateOwnProfile(user, {
-      name: String(formData.get("name") ?? ""),
-      department: String(formData.get("department") ?? ""),
-    });
+    await updateOwnProfile(user, patch);
   } catch (e) {
     backToProfile(`error=${encodeURIComponent(e instanceof ServiceError ? e.message : "Could not save your profile — try again.")}`);
   }

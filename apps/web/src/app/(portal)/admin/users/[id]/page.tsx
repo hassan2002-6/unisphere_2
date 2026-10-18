@@ -7,7 +7,8 @@ import { ROLE_LABELS } from "@/lib/rbac";
 import { listAccountHistory } from "@/server/services/accounts";
 import { PageHeader } from "@/components/page-header";
 import { SubmitButton } from "@/components/submit-button";
-import { AccountStatusButton, EditAccountForm, RecoveryLinkButton } from "@/components/admin-account-forms";
+import { AccountStatusButton, AdminPhotoCard, EditAccountForm, RecoveryLinkButton } from "@/components/admin-account-forms";
+import { renderChangeDetail } from "@/lib/audit-format";
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -51,6 +52,25 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
 
       <div className="grid gap-5 lg:grid-cols-3">
         <div className="space-y-5 lg:col-span-2">
+          {user.role === "STUDENT" ? (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <IdCard className="h-4 w-4 text-primary" /> Official student photograph
+                </CardTitle>
+                <CardDescription>Administrator-managed (§5) — students cannot change their own official photo.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <AdminPhotoCard
+                  userId={user.id}
+                  name={user.name}
+                  hasAvatar={Boolean(user.avatarMime)}
+                  version={user.avatarUpdatedAt?.getTime() ?? null}
+                />
+              </CardContent>
+            </Card>
+          ) : null}
+
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
@@ -74,6 +94,10 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
                   program: user.studentProfile?.program ?? "",
                   designation: user.facultyProfile?.designation ?? "",
                   office: user.facultyProfile?.office ?? "",
+                  phone: user.studentProfile?.phone ?? user.facultyProfile?.phone ?? "",
+                  personalEmail: user.studentProfile?.personalEmail ?? user.facultyProfile?.personalEmail ?? "",
+                  address: user.studentProfile?.address ?? "",
+                  officeHours: user.facultyProfile?.officeHours ?? "",
                 }}
               />
             </CardContent>
@@ -113,7 +137,12 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
                         </TableCell>
                         <TableCell className="font-mono text-xs">{entry.action}</TableCell>
                         <TableCell className="text-sm">{entry.actor?.name ?? "System"}</TableCell>
-                        <TableCell className="pr-6 text-xs text-muted-foreground">{entry.summary ?? "—"}</TableCell>
+                        <TableCell className="pr-6 text-xs text-muted-foreground">
+                          {entry.summary ?? "—"}
+                          {renderChangeDetail(entry.meta) ? (
+                            <span className="mt-0.5 block font-mono text-[11px]">{renderChangeDetail(entry.meta)}</span>
+                          ) : null}
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

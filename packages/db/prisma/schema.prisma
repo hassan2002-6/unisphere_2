@@ -176,13 +176,17 @@ model User {
 }
 
 model StudentProfile {
-  id       String  @id @default(cuid())
-  userId   String  @unique
-  semester Int?
-  batch    String?
-  section  String?
-  program  String  @default("BSCS")
-  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id            String  @id @default(cuid())
+  userId        String  @unique
+  semester      Int?
+  batch         String?
+  section       String?
+  program       String  @default("BSCS")
+  // Student-editable personal contact fields (§5) — official fields stay admin-only.
+  phone         String?
+  personalEmail String?
+  address       String?
+  user          User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model FacultyProfile {
@@ -190,6 +194,10 @@ model FacultyProfile {
   userId      String  @unique
   designation String?
   office      String?
+  // Staff-editable personal contact fields (§5).
+  phone         String?
+  personalEmail String?
+  officeHours   String?
   user        User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 

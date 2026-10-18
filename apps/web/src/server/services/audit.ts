@@ -43,7 +43,7 @@ export async function listAudit(opts?: { take?: number; entity?: string; actorId
     },
     orderBy: { createdAt: "desc" },
     take: opts?.take ?? 60,
-    include: { actor: { select: { name: true, email: true, role: true } } },
+    include: { actor: { select: { id: true, name: true, email: true, role: true } } },
   });
 }
 

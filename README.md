@@ -73,7 +73,7 @@ cd apps/web
 bun run scripts/test-workflows.ts    # 165-check end-to-end acceptance across every workflow
 bun run scripts/eval-ai.ts           # 38-question AI retrieval eval (needs DATABASE_URL)
 bun run scripts/test-concurrency.ts  # last-GPU race acceptance test (needs DATABASE_URL)
-bun run verify:ui                    # real-browser check: sign-in page + profile photo upload/persistence (needs the app running + CLERK_SECRET_KEY)
+bun run verify:ui                    # real-browser check: sign-in page + §5 photo policy (student read-only, staff self-service, admin-managed) (needs the app running + CLERK_SECRET_KEY)
 ```
 
 Branding: the official SHU logo lives at `apps/web/public/branding/shu-logo.png`
@@ -102,7 +102,8 @@ placeholder. Demo accounts for all five roles: `DEMO-LOGIN.md`.
 | Complaint box     | `/complaints(+new/detail)`, `/faculty/complaints`, `/coordinator/complaints` — routing rules, internal notes, forward/escalate, attachments, SLA badges | ✅ |
 | Assignments       | `/assignments(+detail)`, `/faculty/assignments(+[id])` — deadline, marks, typed uploads, late flags, grading | ✅ |
 | Admin toolkit     | `/admin/data(+import)` CSV import, `/admin/complaints` routing rules, `/admin/knowledge` AI corpus + unanswered triage | ✅ |
-| Photos & avatars  | `/profile` photo upload (PNG/JPG/WebP, magic-byte checked) surfaced in the top bar everywhere | ✅ |
+| My Profile        | `/profile` — permitted personal details per role (server-enforced field policy), profile history, capabilities | ✅ |
+| Official photographs | Students: administrator-managed only (§5). Staff: self-service. PNG/JPG/WebP, magic-byte checked, stored in Postgres, served via a guarded route | ✅ |
 | Notifications     | `/notifications`, `/admin/broadcast`                      | ✅ |
 | FYP workflow      | `/fyp`, `/admin/fyp`                                      | ✅ |
 | GPU / resources   | `/resources/request`, `/resources/my`, `/admin/requests`, `/admin/allocations` | ✅ |

@@ -1,17 +1,19 @@
 /**
- * Real-UI verification for the sign-in page + profile-photo feature.
+ * Real-UI verification for the sign-in page + profile-photo rules (§5).
  *
- * Signs a demo persona in with a single-use Clerk sign-in token (never a
- * password), then exercises the actual profile page over CDP:
+ * Signs demo personas in with single-use Clerk sign-in tokens (never a
+ * password), then exercises the actual pages over CDP:
  *   1. the redesigned sign-in page (desktop + 390px mobile, screenshots)
- *   2. upload a photo through the real form (file input → server action)
- *   3. photo persists after a plain reload
- *   4. photo persists after a brand-new browser session + new sign-in
- *   5. remove returns the default initials avatar
+ *   2. student /profile — the official photograph is READ-ONLY for students
+ *      (no upload/remove controls; managed-by-coordination-office notice)
+ *   3. faculty self-service photo — upload → refresh → new session → remove
+ *   4. admin-managed student photograph — admin uploads on the account page,
+ *      the student sees it, admin removes it, stored bytes disappear
+ *   5. every role account opens its dashboard; restricted pages are denied
  *
  * Requires: a running app (BASE, default http://localhost:3000) and
  * CLERK_SECRET_KEY in apps/web/.env.local. Run from apps/web:
- *   bun scripts/verify-signin-photo.mjs
+ *   bun run verify:ui
  *
  * Screenshots land in docs/demo/screenshots/verify/. Never prints secrets.
  */
@@ -19,6 +21,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node
 import { resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { deflateSync, crc32 as zlibCrc32 } from "node:zlib";
+import { prisma } from "@unisphere/db";
 
 const BASE = (process.env.BASE || "http://localhost:3000").replace(/\/$/, "");
 const PORT = Number(process.env.CDP_PORT || 9566);
@@ -26,7 +29,9 @@ const CHROME = process.env.CHROME_BIN || "C:/Program Files/Google/Chrome/Applica
 const OUT = resolve(process.cwd(), "../../docs/demo/screenshots/verify");
 const ENV_PATH = resolve(process.cwd(), ".env.local");
 const PROFILE_ROOT = resolve(process.env.TMPDIR || process.env.TEMP || ".", "unisphere-photo-verify");
-const EMAIL = process.env.PERSONA_EMAIL || "student@shu.edu.pk";
+const STUDENT_EMAIL = "student@shu.edu.pk";
+const FACULTY_EMAIL = "faculty@shu.edu.pk";
+const ADMIN_EMAIL = "admin@shu.edu.pk";
 
 const results = [];
 function check(name, ok, extra = "") {
@@ -41,7 +46,7 @@ function killChrome(chrome) {
   if (process.platform === "win32") {
     spawnSync("taskkill", ["/F", "/T", "/PID", String(chrome.pid)], { stdio: "ignore" });
   } else {
-    killChrome(chrome);
+    chrome.kill();
   }
 }
 
@@ -232,19 +237,39 @@ async function shot(cdp, name, width = 1440) {
   console.log(`  shot  ${name} (${width}x${height})`);
 }
 
+/** Attach the test PNG to the first file input matching `selector` (CDP DOM.setFileInputFiles). */
+async function attachFile(cdp, selector, filePath) {
+  const doc = await cdp.send("DOM.getDocument");
+  const inputNode = await cdp.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector });
+  if (!inputNode.nodeId) throw new Error(`file input not found: ${selector}`);
+  await cdp.send("DOM.setFileInputFiles", { files: [filePath], nodeId: inputNode.nodeId });
+  await sleep(400);
+}
+
+/** Sign in on a fresh Chrome profile and land on /dashboard. Returns { chrome, cdp }. */
+async function signIn(profileName, port, email, secret) {
+  const s = await launch(profileName, port);
+  const ticket = await mintTicket(email, secret);
+  await goto(s.cdp, `${BASE}/sign-in?__clerk_ticket=${encodeURIComponent(ticket)}`, (st) => st.path.startsWith("/dashboard"));
+  return s;
+}
+
 async function main() {
   const env = readEnvFile();
   const secret = env.CLERK_SECRET_KEY || process.env.CLERK_SECRET_KEY;
   if (!secret) throw new Error("CLERK_SECRET_KEY missing — add it to apps/web/.env.local");
   mkdirSync(OUT, { recursive: true });
 
+  const student = await prisma.user.findUniqueOrThrow({
+    where: { email: STUDENT_EMAIL },
+    select: { id: true, avatarMime: true },
+  });
   const png = resolve(PROFILE_ROOT, "avatar-test.png");
   mkdirSync(PROFILE_ROOT, { recursive: true });
   writeFileSync(png, testPng());
 
   // ── 1. Sign-in page (fresh browser, no session) ─────────────────────────
   console.log("\n1. Sign-in page");
-  let avatarSrc = "";
   const signinHtml = await (await fetch(`${BASE}/sign-in`)).text();
   const devBuild = signinHtml.includes("Demo accounts — development only");
   check(
@@ -270,19 +295,43 @@ async function main() {
     await shot(cdp, "signin-mobile.png", 390);
     await cdp.send("Emulation.clearDeviceMetricsOverride");
 
-    // ── 2. Real sign-in via single-use token, then photo upload ─────────────
-    console.log("\n2. Sign in + upload photo (real UI)");
-    const ticket = await mintTicket(EMAIL, secret);
-    await goto(cdp, `${BASE}/sign-in?__clerk_ticket=${encodeURIComponent(ticket)}`, (s) => s.path.startsWith("/dashboard"));
-    check("token sign-in lands on the dashboard", true);
+    // ── 2. Student — official photograph is admin-managed (§5, §19-4) ──────
+    console.log("\n2. Student profile — official photo read-only (§5)");
+    const ticketS = await mintTicket(STUDENT_EMAIL, secret);
+    await goto(cdp, `${BASE}/sign-in?__clerk_ticket=${encodeURIComponent(ticketS)}`, (s) => s.path.startsWith("/dashboard"));
+    await goto(cdp, `${BASE}/profile`, (s) => s.path.startsWith("/profile"));
+    const sText = await js(cdp, "document.body.innerText");
+    check("photo card states it is managed by the coordination office", sText.includes("Managed by the coordination office"));
+    check("no photo upload form is rendered for students", (await js(cdp, "!!document.querySelector('input#photo')")) === false);
+    check("no “Choose a photo” control is rendered for students", !sText.includes("Choose a photo"));
+    check(
+      "no remove-photo control is rendered for students",
+      (await js(cdp, "[...document.querySelectorAll('button')].some((b) => b.textContent.includes('Remove photo'))")) === false,
+    );
+    const sAvatars = await js(cdp, "document.querySelectorAll('img[src*=\"/api/users/\"]').length");
+    check(
+      student.avatarMime
+        ? "an existing official photo still renders for the student"
+        : "default initials avatar shown while no official photo exists",
+      student.avatarMime ? sAvatars >= 2 : sAvatars === 0,
+      `${sAvatars} avatar(s)`,
+    );
+    check("protected official fields are listed as managed by the university", sText.includes("Managed by the university"));
+    await shot(cdp, "profile-student-photo-readonly.png");
+  } finally {
+    killChrome(chrome);
+    await sleep(600);
+  }
 
+  // ── 3. Faculty self-service photo ───────────────────────────────────────
+  console.log("\n3. Faculty self-service photo (upload → refresh → relogin → remove)");
+  let avatarSrc = "";
+  ({ chrome, cdp } = await signIn("session-b", PORT + 1, FACULTY_EMAIL, secret));
+  try {
     await goto(cdp, `${BASE}/profile`, (s) => s.path.startsWith("/profile"));
 
     // Normalize: an earlier aborted run may have left a photo on this persona.
-    const hadPhoto = await js(
-      cdp,
-      "!![...document.querySelectorAll('button')].find((b) => b.textContent.includes('Remove photo'))",
-    );
+    const hadPhoto = await js(cdp, "!![...document.querySelectorAll('button')].find((b) => b.textContent.includes('Remove photo'))");
     if (hadPhoto) {
       await js(cdp, "window.confirm = () => true");
       await js(cdp, "[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Remove photo')).click()");
@@ -296,17 +345,13 @@ async function main() {
     }
 
     const before = await js(cdp, "document.body.innerText");
-    check("profile shows the photo feature", before.includes("Profile photo") && before.includes("Choose a photo"));
-    check("default initials avatar while no photo exists", (await js(cdp, "document.querySelectorAll('img[src*=\"/api/users/\"]').length")) === 0);
+    check("faculty profile shows the photo feature", before.includes("Profile photo") && before.includes("Choose a photo"));
+    check("no photo yet — default initials avatar", (await js(cdp, "document.querySelectorAll('img[src*=\"/api/users/\"]').length")) === 0);
 
-    const doc = await cdp.send("DOM.getDocument");
-    const inputNode = await cdp.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: "input#photo" });
-    if (!inputNode.nodeId) throw new Error("file input not found");
-    await cdp.send("DOM.setFileInputFiles", { files: [png], nodeId: inputNode.nodeId });
-    await sleep(500);
+    await attachFile(cdp, "input#photo", png);
     const fileCount = await js(cdp, "document.querySelector('#photo')?.files?.length ?? -1");
     check("file attached to the form input", fileCount === 1, `files=${fileCount}`);
-    await js(cdp, `[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Upload photo')).click()`);
+    await js(cdp, "[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Upload photo')).click()");
     for (let i = 0; i < 360; i++) {
       await sleep(250);
       const st = await js(cdp, "({ path: location.pathname, search: location.search })").catch(() => null);
@@ -328,11 +373,14 @@ async function main() {
     avatarSrc = await js(cdp, "document.querySelector('img[src*=\"/api/users/\"]')?.getAttribute('src') || ''");
     check("photo served from the guarded route with cache-busting", avatarSrc.includes("/api/users/") && avatarSrc.includes("?v="), avatarSrc);
     check("avatar images finish loading after upload", await awaitAvatarsLoaded(cdp, 2));
+    check(
+      "upload actually persisted to the database",
+      (await prisma.user.findUnique({ where: { email: FACULTY_EMAIL }, select: { avatarMime: true } }))?.avatarMime === "image/png",
+    );
     await sleep(300);
     await shot(cdp, "profile-photo.png");
 
-    // ── 3. Persistence: reload ──────────────────────────────────────────────
-    console.log("\n3. Persistence after refresh");
+    // ── Persistence: reload ────────────────────────────────────────────────
     await goto(cdp, `${BASE}/profile`, (s) => s.path.startsWith("/profile"));
     check("photo still shown after a full reload", (await js(cdp, "document.querySelectorAll('img[src*=\"/api/users/\"]').length")) >= 2);
     await awaitAvatarsLoaded(cdp, 2);
@@ -342,19 +390,17 @@ async function main() {
     await sleep(800);
   }
 
-  // ── 4. Persistence: brand-new browser + new sign-in ─────────────────────
-  console.log("\n4. Persistence after a new login");
-  ({ chrome, cdp } = await launch("session-b", PORT + 1));
+  // ── 3b. Persistence: brand-new browser + new sign-in ────────────────────
+  console.log("\n3b. Faculty photo persists after a new login");
+  ({ chrome, cdp } = await signIn("session-c", PORT + 2, FACULTY_EMAIL, secret));
   try {
-    const ticket2 = await mintTicket(EMAIL, secret);
-    await goto(cdp, `${BASE}/sign-in?__clerk_ticket=${encodeURIComponent(ticket2)}`, (s) => s.path.startsWith("/dashboard"));
     await goto(cdp, `${BASE}/profile`, (s) => s.path.startsWith("/profile"));
     check("photo survives a new browser session + login", (await js(cdp, "document.querySelectorAll('img[src*=\"/api/users/\"]').length")) >= 2);
     await awaitAvatarsLoaded(cdp, 2);
     await shot(cdp, "profile-photo-relogin.png");
 
-    // ── 5. Remove ──────────────────────────────────────────────────────────
-    console.log("\n5. Remove photo");
+    // ── Remove ─────────────────────────────────────────────────────────────
+    console.log("\n3c. Faculty removes their own photo");
     const uid = (avatarSrc.match(/\/api\/users\/([^/]+)\/photo/) || [])[1];
     await js(cdp, "window.confirm = () => true");
     const clicked = await js(cdp, "(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Remove photo')); if (!b) return false; b.click(); return true; })()");
@@ -374,20 +420,90 @@ async function main() {
     await shot(cdp, "profile-photo-removed.png");
   } finally {
     killChrome(chrome);
+    await sleep(600);
   }
 
-  // ── 6. Every role account opens its dashboard; restricted pages are denied ─
-  console.log("\n6. Role dashboards + restricted-page enforcement");
+  // ── 4. Admin manages the student's official photograph (§5, §19-4) ──────
+  console.log("\n4. Admin-managed student photograph");
+  ({ chrome, cdp } = await signIn("session-d", PORT + 3, ADMIN_EMAIL, secret));
+  try {
+    await goto(cdp, `${BASE}/admin/users/${student.id}`, (s) => s.path.startsWith("/admin/users/"));
+    const adminText = await js(cdp, "document.body.innerText");
+    check("admin account page shows the official-photograph card", adminText.includes("Official student photograph"));
+    check("card explains only administrators change it", adminText.includes("students cannot change their own official photo"));
+
+    await attachFile(cdp, 'input[name="photo"]', png);
+    await js(cdp, "[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Save photo')).click()");
+    let uploaded = false;
+    for (let i = 0; i < 120; i++) {
+      await sleep(250);
+      const t = await js(cdp, "document.body.innerText").catch(() => "");
+      if (t.includes("Official photograph updated")) {
+        uploaded = true;
+        break;
+      }
+      if (t.includes("Not completed")) break;
+    }
+    check("admin upload of the student's photo succeeds", uploaded);
+    const photoStatus = await js(cdp, `fetch('/api/users/${student.id}/photo').then((r) => r.status)`);
+    check("student's photo is now served from the guarded route", photoStatus === 200, `HTTP ${photoStatus}`);
+    check(
+      "database holds the new photograph",
+      (await prisma.user.findUnique({ where: { id: student.id }, select: { avatarMime: true } }))?.avatarMime === "image/png",
+    );
+    await shot(cdp, "admin-student-photo-card.png");
+
+    // The student sees the admin-set photo, still with no upload controls.
+    const s2 = await signIn("session-e", PORT + 4, STUDENT_EMAIL, secret);
+    try {
+      await goto(s2.cdp, `${BASE}/profile`, (s) => s.path.startsWith("/profile"));
+      const counts = await js(s2.cdp, "document.querySelectorAll('img[src*=\"/api/users/\"]').length");
+      check("student sees the administrator-set official photo", counts >= 2, `${counts} avatar(s)`);
+      check("student page still has no upload input", (await js(s2.cdp, "!!document.querySelector('input#photo')")) === false);
+      await awaitAvatarsLoaded(s2.cdp, 2);
+      await shot(s2.cdp, "student-official-photo.png");
+    } finally {
+      killChrome(s2.chrome);
+      await sleep(400);
+    }
+
+    // Admin removes it again — the account returns to the default avatar.
+    await goto(cdp, `${BASE}/admin/users/${student.id}`, (s) => s.path.startsWith("/admin/users/"));
+    await js(cdp, "[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Remove photograph')).click()");
+    let removed = false;
+    for (let i = 0; i < 120; i++) {
+      await sleep(250);
+      const t = await js(cdp, "document.body.innerText").catch(() => "");
+      if (t.includes("Photograph removed")) {
+        removed = true;
+        break;
+      }
+      if (t.includes("Not completed")) break;
+    }
+    check("admin removal succeeds", removed);
+    const goneStatus = await js(cdp, `fetch('/api/users/${student.id}/photo').then((r) => r.status)`);
+    check("stored student photo bytes are gone (404)", goneStatus === 404, `HTTP ${goneStatus}`);
+    check(
+      "database no longer holds a student photograph",
+      (await prisma.user.findUnique({ where: { id: student.id }, select: { avatarMime: true } }))?.avatarMime === null,
+    );
+  } finally {
+    killChrome(chrome);
+    await sleep(600);
+  }
+
+  // ── 5. Every role account opens its dashboard; restricted pages are denied ─
+  console.log("\n5. Role dashboards + restricted-page enforcement");
   const ROLES = [
-    { email: "student@shu.edu.pk", label: "Student" },
-    { email: "faculty@shu.edu.pk", label: "Faculty" },
+    { email: STUDENT_EMAIL, label: "Student" },
+    { email: FACULTY_EMAIL, label: "Faculty" },
     { email: "coordinator@shu.edu.pk", label: "Coordinator" },
     { email: "fyphead@shu.edu.pk", label: "FYP Head" },
-    { email: "admin@shu.edu.pk", label: "Administrator", admin: true },
+    { email: ADMIN_EMAIL, label: "Administrator", admin: true },
   ];
   for (let i = 0; i < ROLES.length; i++) {
     const r = ROLES[i];
-    const s = await launch(`role-${i}`, PORT + 2 + i);
+    const s = await launch(`role-${i}`, PORT + 5 + i);
     try {
       const ticket3 = await mintTicket(r.email, secret);
       await goto(s.cdp, `${BASE}/sign-in?__clerk_ticket=${encodeURIComponent(ticket3)}`, (st) => st.path.startsWith("/dashboard"));
@@ -415,7 +531,11 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  console.error("verification aborted:", e instanceof Error ? e.message : e);
-  process.exit(1);
-});
+main()
+  .catch((e) => {
+    console.error("verification aborted:", e instanceof Error ? e.message : e);
+    process.exit(1);
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });

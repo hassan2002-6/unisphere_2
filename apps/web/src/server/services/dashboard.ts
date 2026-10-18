@@ -1,6 +1,5 @@
 import {
   AlertTriangle,
-  Bell,
   BookOpen,
   Briefcase,
   CalendarClock,

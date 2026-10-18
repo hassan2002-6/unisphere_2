@@ -34,11 +34,14 @@ export function ProfilePhotoCard({
   userId,
   hasAvatar,
   version,
+  managedByAdmin = false,
 }: {
   name: string;
   userId: string;
   hasAvatar: boolean;
   version?: number | null;
+  /** §5: a student's official photograph is administrator-managed — show it read-only. */
+  managedByAdmin?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -89,13 +92,24 @@ export function ProfilePhotoCard({
                 {hasAvatar ? "Your photo is live across the portal." : "No photo yet — the crimson initials are the default avatar."}
               </p>
               <p className="mt-1">
-                PNG, JPG or WebP · up to {Math.round(MAX_BYTES / 1024)} KB. Saved to the university database and shown on your profile and the top bar — it
-                stays after sign-out.
+                {managedByAdmin
+                  ? "Set by the coordination office and shown on your profile and the top bar."
+                  : `PNG, JPG or WebP · up to ${Math.round(MAX_BYTES / 1024)} KB. Saved to the university database and shown on your profile and the top bar — it stays after sign-out.`}
               </p>
             </div>
           </div>
 
           <div className="flex flex-col gap-2 sm:ml-auto sm:w-64">
+            {managedByAdmin ? (
+              <div className="rounded-md border border-border bg-secondary/60 px-3 py-2.5 text-[13px] text-muted-foreground">
+                <p className="font-medium text-foreground">Managed by the coordination office</p>
+                <p className="mt-1">
+                  Your official student photograph is maintained by university staff. To replace it, contact the coordination office —
+                  changes are recorded in the audit trail.
+                </p>
+              </div>
+            ) : (
+              <>
             <form action={uploadAvatarAction} className="flex flex-col gap-2">
               <label htmlFor="photo" className="text-[13px] font-medium text-[#444444]">
                 {hasAvatar ? "Choose a new photo" : "Choose a photo"}
@@ -126,6 +140,9 @@ export function ProfilePhotoCard({
                 </Button>
               </form>
             ) : null}
+
+              </>
+            )}
 
             {localError ? (
               <p role="alert" className="text-[13px] text-[#721c24]">

@@ -315,6 +315,11 @@ export type AccountInfoInput = {
   program?: string;
   designation?: string | null;
   office?: string | null;
+  // §5 contact fields (admin-corrected; contact data, never official IDs).
+  phone?: string | null;
+  personalEmail?: string | null;
+  address?: string | null;
+  officeHours?: string | null;
 };
 
 export async function updateAccountInfo(actor: User, userId: string, input: AccountInfoInput): Promise<void> {
@@ -374,6 +379,38 @@ export async function updateAccountInfo(actor: User, userId: string, input: Acco
     }
     if (Object.keys(profileData).length > 0) {
       await prisma.facultyProfile.update({ where: { userId }, data: profileData });
+    }
+  }
+
+  // §5 contact fields — recorded per field; address is student-only, office
+  // hours staff-only, phone/personal email shared.
+  const contact: Record<string, string | null> = {};
+  if (input.phone !== undefined && (input.phone?.trim() || null) !== (target.studentProfile?.phone ?? target.facultyProfile?.phone ?? null)) {
+    contact.phone = input.phone?.trim() || null;
+    changed.push("phone");
+  }
+  if (
+    input.personalEmail !== undefined &&
+    (input.personalEmail?.trim() || null) !== (target.studentProfile?.personalEmail ?? target.facultyProfile?.personalEmail ?? null)
+  ) {
+    contact.personalEmail = input.personalEmail?.trim() || null;
+    changed.push("personalEmail");
+  }
+  if (target.role === "STUDENT") {
+    if (input.address !== undefined && (input.address?.trim() || null) !== (target.studentProfile?.address ?? null)) {
+      contact.address = input.address?.trim() || null;
+      changed.push("address");
+    }
+    if (Object.keys(contact).length > 0) {
+      await prisma.studentProfile.upsert({ where: { userId }, update: contact, create: { userId, ...contact } });
+    }
+  } else {
+    if (input.officeHours !== undefined && (input.officeHours?.trim() || null) !== (target.facultyProfile?.officeHours ?? null)) {
+      contact.officeHours = input.officeHours?.trim() || null;
+      changed.push("officeHours");
+    }
+    if (Object.keys(contact).length > 0) {
+      await prisma.facultyProfile.upsert({ where: { userId }, update: contact, create: { userId, ...contact } });
     }
   }
 
