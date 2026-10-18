@@ -183,3 +183,131 @@ Status key: **DONE** = implemented + tested · **NEW** = implemented this goal r
   start/run/test instructions, per-role demo logins in `DEMO-LOGIN.md`); updated this
   round with the new modules.
 - Demo script: `docs/demo-script.md`. Handover checklist: `docs/HANDOVER.md`.
+
+---
+
+# Master prompt round — 2026-10-18 (final master implementation prompt)
+
+Status per section of the final master prompt. Same key: **DONE** / **PARTIAL** / **BLOCKED** /
+**N/A**. Full matrix + evidence in `docs/FINAL-REPORT.md` §16.
+
+## §2 Remove Mentor completely
+- DONE — `ada56d4`. Enum value, DB tables (data-preserving migration
+  `20261018210211_remove_mentor_role`), service, nav, dashboard cards, seed/KB, scripts, tests,
+  Clerk accounts and docs. Repo sweep: only deliberate negative assertions (they fail if it
+  returns), historical migration SQL and FYP-I research extracts remain. Five roles only.
+
+## §3 Slow navigation / broken links
+- DONE — `021807e` + `90270fb`. `scripts/audit-navigation.py` (95 link/nav entries, 0 dead, 0
+  nav-invalid), request-level query dedupe (`requireUser`/`getCurrentUser` in React `cache()`,
+  unread notification count memoised), targeted loading skeletons on heavy routes, and
+  `verify:nav` — a real-browser suite that clicks **every nav item for all five roles**,
+  exercises Back/Forward, and fails on error pages, uncaught exceptions or infinite loads.
+
+## §4 Professional SHU design
+- DONE — `5a7c12a` (logo + sign-in) + `90270fb` (campus photograph). Official logo
+  (`public/branding/shu-logo.png`) and a campus photograph (`public/branding/shu-campus.jpg`)
+  both sourced from the university's own website (provenance + crop documented in
+  `public/branding/README.md`); built-in fallbacks: dashed logo placeholder + crimson gradient if
+  the photo is removed. Red/white theme, spacing/typography/cards/tables verified against the
+  approved `setup2.html` values and over real-browser computed styles.
+
+## §5 Student profile vs My Profile + photo restrictions
+- DONE — `fc279b7`. My Profile = the signed-in user's permitted fields; Student Record = the
+  university's verified data (read-only for students). `profile-policy.ts` enforces field-level
+  permissions **server-side** (students: name/phone/personalEmail/address/officeHours only;
+  identity, academic, financial fields refused even via forged requests). Student photos are
+  Admin-managed only (upload/remove on `/admin/users/[id]`); faculty cannot change them; uploads
+  are type/size/magic-byte validated and served from a guarded route; default avatar fallback.
+  Every change is audited (who/when/what) via the audit log.
+
+## §6 University-wide (not only CS)
+- DONE — `d015699`. Department model + `/admin/departments` (university structure), import
+  validates department/programme/batch/semester against configured records — nothing hardcodes
+  Computer Science. Real SHU data still requires the university's actual dataset (see §7).
+
+## §7 Admin data import + provisioning
+- DONE — `d015699`. CSV + XLSX import at `/admin/data/import`: downloadable templates
+  (`/api/admin/import-template`), required-field + enum validation, duplicate ID/e-mail
+  detection, preview before import, row-by-row errors with counts, explicit confirm step,
+  transactional apply, import summary + audit log. Record import is separate from account
+  creation (Clerk invitations); the UI states per-row whether an account is provisioned.
+
+## §8 Roles and permissions — no Mentor
+- DONE — five roles (Student, Faculty, Coordinator, FYP Head, Admin); server-side RBAC +
+  scope checks (`rbac.ts`, per-service re-checks, static guard scan in `security.test.ts`);
+  coordinator scope restricted to assigned sections (`611c645`), FYP Head to FYP workflows,
+  students to their own records. URL/API tampering is refused server-side.
+
+## §9 Messages — multiple recipients, To/CC
+- DONE — `41f6b9a`. Searchable multi-select picker (name/role/department), To + CC with no
+  duplicates across fields, one send → one conversation, replies in-thread, per-participant
+  unread counts, sender's copy in Sent, one notification per recipient, duplicate-send guard,
+  server-side validation of sender + every recipient. Verified in UI (`verify:nav`) and DB (E2E).
+
+## §10 Coordinator timetable management
+- DONE — `611c645` + earlier waves. Create/edit entries (course, faculty, room, day, time),
+  views by semester/section/faculty/room, clash detection (room/faculty/cohort, never silently
+  overwritten), impact preview before saving, alternatives suggested where data allows, changes
+  recorded as revisions with notify-on-publish, and hard scope enforcement (assigned sections
+  only).
+
+## §11 Complaints and official communication
+- DONE — earlier rounds. Unique reference numbers, primary + CC recipients, replies/history,
+  Submitted/In Review/Resolved/Rejected statuses, assignment/escalation, notifications, status
+  history for the owner, and access restrictions (participants + routed staff only).
+
+## §12 Assignments and course communication
+- DONE — earlier rounds. Faculty create assignments for their courses (title, description, due
+  date, course/section, attachments), draft/published/closed states, student submissions with
+  timestamps, feedback/grades, deadline validation, notifications; students never see others'
+  submissions.
+
+## §13 Forms and approval workflows
+- DONE — earlier rounds. Reusable form system: faculty create forms in scope (text, dropdown,
+  date, checkbox, file fields; required flags; draft/publish/close/archive), submission view,
+  authorized review/approval, status tracking + notifications, PDF export of finalized
+  submissions. A submitted form never grants an admit card or changes records by itself.
+
+## §14 Results, GPA, fees, IDs, admit cards
+- DONE — earlier rounds. Semester-wise results, GPA/CGPA, grades, fee status, admit-card
+  eligibility — all from verified data only, missing data shown as missing (never invented),
+  corrections flow (faculty request → admin approval, audited), admit-card rules configured.
+
+## §15 SHU chatbot
+- DONE — earlier rounds. Grounded retrieval over the seeded SHU knowledge base (official pages),
+  source links in answers, "could not verify" responses instead of invented policies, no private
+  records, admin-maintainable sources at `/admin/knowledge`. AI eval 38/38.
+
+## §16 Notifications
+- DONE — in-app notifications with unread counts, panel, read state and deep links for messages,
+  replies, complaints, assignments and timetable changes. In-app fallback only: Web Push/browser
+  pop-ups are **BLOCKED** (no service worker/VAPID/push provider configured — never claimed and
+  never requested).
+
+## §17 Admin profile and user management
+- DONE — `611c645` + earlier rounds. Admin self-service profile; create/invite accounts (Clerk),
+  assign roles, set department/course scope, activate/deactivate, review records, manage
+  permissions, review audit logs. Last-admin lockout blocked server-side (`setAccountActive`),
+  high-impact changes audited.
+
+## §18 Database, security, reliability
+- DONE — migrations data-preserving (all applied live), server-side validation everywhere,
+  authorization on pages/actions/APIs/uploads, secrets only in env vars, no credentials in
+  logs/docs, dedupe + indexes + transactions, rate limits, audit logs.
+
+## §19 Required testing (17 items)
+- DONE — all 17 tested; full PASS/FAIL/BLOCKED table in `docs/FINAL-REPORT.md` §16. 16/17 PASS
+  with in-repo evidence; the three honest non-PASS items are external-config blockers (email
+  provider, Web Push, real university data) — none of the 17 is FAIL.
+
+## §20 README + Roman Urdu handover
+- DONE — `1a1f886`. README refreshed (current counts, new modules, provenance, scripts);
+  `docs/ROMAN-URDU-HANDOVER.md` — practical guide with actual commands/routes: run, env names,
+  auth/DB setup, safe migrations, deploy, imports, invitations/resets, role-field table,
+  permissions, To/CC messaging, clash handling, assignments/forms, chatbot sources,
+  notifications, blocked items, troubleshooting.
+
+## §21 Final delivery
+- DONE — summary of files/modules, Mentor removal confirmation, multi-recipient explanation,
+  actual test results, migrations list, blockers and next steps: `docs/FINAL-REPORT.md` §16.

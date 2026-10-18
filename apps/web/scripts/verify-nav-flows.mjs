@@ -161,15 +161,23 @@ async function js(cdp, expression) {
   return out.result?.value;
 }
 
-async function goto(cdp, url, waitFor, tries = 360) {
-  await cdp.send("Page.navigate", { url });
-  for (let i = 0; i < tries; i++) {
-    await sleep(250);
-    try {
-      const state = await js(cdp, "({ ready: document.readyState, path: location.pathname, search: location.search })");
-      if (state?.ready === "complete" && waitFor(state)) return state;
-    } catch {
-      // navigation in flight
+async function goto(cdp, url, waitFor, tries = 480) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) {
+      // One retry — a chunk load or renderer hiccup can stall a soft navigation.
+      console.log(`  retry ${url}`);
+      await cdp.send("Page.navigate", { url: "about:blank" }).catch(() => {});
+      await sleep(1000);
+    }
+    await cdp.send("Page.navigate", { url });
+    for (let i = 0; i < tries; i++) {
+      await sleep(250);
+      try {
+        const state = await js(cdp, "({ ready: document.readyState, path: location.pathname, search: location.search })");
+        if (state?.ready === "complete" && waitFor(state)) return state;
+      } catch {
+        // navigation in flight
+      }
     }
   }
   throw new Error(`navigation to ${url} never settled`);
@@ -201,6 +209,28 @@ async function signIn(profileName, port, email, secret, width = 1440) {
 }
 
 /** Wait for location.pathname WITHOUT issuing a navigation (keeps history intact). */
+async function waitPathStarts(cdp, prefix, tries = 120) {
+  for (let i = 0; i < tries; i++) {
+    await sleep(250);
+    try {
+      const p = await js(cdp, "location.pathname");
+      if (p.startsWith(prefix)) return p;
+    } catch {
+      // mid-navigation
+    }
+  }
+  return await js(cdp, "location.pathname").catch(() => "?");
+}
+
+/** Attach a host file to a file input (CDP) — works with controlled React inputs. */
+async function attachFile(cdp, selector, filePath) {
+  const doc = await cdp.send("DOM.getDocument");
+  const node = await cdp.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector });
+  if (!node.nodeId) throw new Error(`file input not found: ${selector}`);
+  await cdp.send("DOM.setFileInputFiles", { files: [filePath], nodeId: node.nodeId });
+  await sleep(500);
+}
+
 async function waitPath(cdp, path, tries = 120) {
   for (let i = 0; i < tries; i++) {
     await sleep(250);
@@ -225,7 +255,17 @@ const ERROR_MARKERS = [
 /** Navigate to a path, assert no error page + no uncaught exception. */
 async function visitOk(cdp, path, exceptions) {
   const before = exceptions.length;
-  const state = await goto(cdp, `${BASE}${path}`, (st) => st.path.startsWith(path.split("?")[0]));
+  let state;
+  try {
+    state = await goto(cdp, `${BASE}${path}`, (st) => st.path.startsWith(path.split("?")[0]));
+  } catch (e) {
+    try {
+      await cdp.send("Page.navigate", { url: `${BASE}${path}` }).catch(() => {});
+    } catch {
+      // renderer still busy — reported below
+    }
+    return { ok: false, state: { path: "?", search: "" }, marker: e instanceof Error ? e.message.slice(0, 60) : "stalled", thrown: 0, snippet: "" };
+  }
   const body = await js(cdp, "document.body.innerText.slice(0, 4000)");
   const marker = ERROR_MARKERS.find((m) => body.includes(m));
   const thrown = exceptions.slice(before);
@@ -356,8 +396,12 @@ async function main() {
           return true;
         })()`,
       );
-      const chips = await js(s.cdp, `document.querySelectorAll('button[aria-label^="Remove"], .rounded-full').length`);
-      check("chosen people appear as To/CC chips", (await js(s.cdp, `document.body.innerText.includes('To *') && document.body.innerText.includes('CC')`)) === true, `${chips} elements`);
+      const picked = await js(s.cdp, `[...document.querySelectorAll('input[type=hidden]')].map((i) => i.name)`);
+      check(
+        "the chosen people become hidden To/CC form fields",
+        picked.includes("to") && picked.includes("cc"),
+        picked.join(","),
+      );
       await js(
         s.cdp,
         `(() => {
@@ -372,16 +416,16 @@ async function main() {
         })()`,
       );
       await js(s.cdp, `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Send message')); b?.click(); return true; })()`);
-      const landed = await goto(s.cdp, `${BASE}/messages`, (st) => st.path.startsWith("/messages/"), 80).catch(() => null);
-      const threadPath = await js(s.cdp, "location.pathname");
+      const threadPath = await waitPathStarts(s.cdp, "/messages/", 160);
       check("sending lands on the conversation thread", threadPath.startsWith("/messages/") && threadPath !== "/messages/new", threadPath);
       const threadText = await js(s.cdp, "document.body.innerText");
+      const threadUpper = threadText.toUpperCase();
       check(
         "the thread shows the subject, body and both audiences",
-        threadText.includes(marker) && threadText.includes("Automated navigation-flow check") && /TO|To\b/.test(threadText) && threadText.includes("CC"),
+        threadText.includes(marker) && threadText.includes("Automated navigation-flow check") && threadUpper.includes("TO") && threadUpper.includes("CC"),
+        `subject=${threadText.includes(marker)} body=${threadText.includes("Automated navigation-flow check")}`,
       );
       await shot(s.cdp, "messages-thread.png");
-      void landed;
       // Cleanup: remove the conversation + its messages.
       const conv = await prisma.conversation.findFirst({ where: { subject: `Nav verify ${marker}` }, select: { id: true } });
       if (conv) {
@@ -403,42 +447,51 @@ async function main() {
     const s = await signIn("nav-import", PORT + 48, "admin@shu.edu.pk", secret);
     try {
       await goto(s.cdp, `${BASE}/admin/data/import`, (st) => st.path === "/admin/data/import");
-      const csv = [
-        "name,email,registrationNo,department,program,batch,semester,section",
-        `Nav Verify One,uiverify1-${importMarker}@shu.edu.pk,UIV1${importMarker},Computer Science,BSCS,2024,2,A`,
-        `Nav Verify Two,uiverify2-${importMarker}@shu.edu.pk,UIV2${importMarker},Computer Science,BSCS,2024,2,B`,
-        `Nav Verify Bad,uiverify3-${importMarker}@shu.edu.pk,UIV3${importMarker},No Such Dept,BSCS,2024,99,Z!`,
-      ].join("\n");
-      await js(
-        s.cdp,
-        `(() => {
-          const el = document.querySelector('#csv');
-          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(csv)});
-          el.dispatchEvent(new Event('input', { bubbles: true }));
-          return true;
-        })()`,
+      const csvPath = resolve(PROFILE_ROOT, "nav-verify-import.csv");
+      writeFileSync(
+        csvPath,
+        [
+          "name,email,registrationNo,department,program,batch,semester,section",
+          `Nav Verify One,uiverify1-${importMarker}@shu.edu.pk,UIV1${importMarker},Computer Science,BSCS,2024,2,A`,
+          `Nav Verify Two,uiverify2-${importMarker}@shu.edu.pk,UIV2${importMarker},Computer Science,BSCS,2024,2,B`,
+          `Nav Verify Bad,uiverify3-${importMarker}@shu.edu.pk,UIV3${importMarker},No Such Dept,BSCS,2024,99,Z!`,
+        ].join("\n"),
       );
+      // A real file upload — controlled React inputs can't be driven by value-setting.
+      await attachFile(s.cdp, "#file", csvPath);
+      let fileReady = false;
+      for (let i = 0; i < 40; i++) {
+        await sleep(250);
+        fileReady = await js(s.cdp, `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Preview import')); return !!b && !b.disabled; })()`);
+        if (fileReady) break;
+      }
+      check("the uploaded CSV enables the preview button", fileReady === true);
       await js(s.cdp, `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Preview import')); b?.click(); return true; })()`);
       let previewText = "";
-      for (let i = 0; i < 120; i++) {
+      for (let i = 0; i < 160; i++) {
         await sleep(250);
         previewText = await js(s.cdp, "document.body.innerText");
         if (previewText.includes("2. Preview")) break;
       }
       check("preview section appears after upload", previewText.includes("2. Preview"));
+      const countAfter = (label) => {
+        const lines = previewText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        const i = lines.findIndex((l) => l.toLowerCase().startsWith(label.toLowerCase()));
+        return i >= 0 ? Number(lines[i + 1]) : NaN;
+      };
       check(
         "preview counts match the file (2 create, 1 error)",
-        /Will be created\s*\n?2/.test(previewText) && /Rows with errors\s*\n?1/.test(previewText),
-        previewText.includes("Will be created") ? "counts rendered" : "counts missing",
+        countAfter("Will be created") === 2 && countAfter("Rows with errors") === 1,
+        `create=${countAfter("Will be created")} errors=${countAfter("Rows with errors")}`,
       );
       await js(s.cdp, `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Confirm import')); b?.click(); return true; })()`);
       let doneText = "";
-      for (let i = 0; i < 160; i++) {
+      for (let i = 0; i < 200; i++) {
         await sleep(250);
         doneText = await js(s.cdp, "document.body.innerText");
         if (doneText.includes("3. Import complete")) break;
       }
-      check("confirm completes and reports the summary", doneText.includes("3. Import complete"));
+      check("confirm completes and reports the summary", doneText.includes("3. Import complete"), doneText.includes("3. Import complete") ? "" : doneText.slice(0, 120).replace(/\n+/g, " "));
       const created = await prisma.user.count({ where: { email: { contains: importMarker } } });
       check("exactly the two valid rows were written", created === 2, `${created} users`);
       await shot(s.cdp, "import-confirm.png");

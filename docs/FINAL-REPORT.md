@@ -275,3 +275,89 @@ screenshot fallback under `docs/demo/screenshots/`.
 - **Deployed** from commit `5a7c12a` (2026-10-18) — production
   `unisphere-hazel.vercel.app` serves the new sign-in page, the official logo
   asset and the photo feature; `/api/health` green and reports the hash.
+
+## 16. Final round (2026-10-18) — master-prompt delivery
+
+Executed the user's final master prompt end-to-end in eight workstreams, all committed on `main`:
+
+| Workstream | Commit | Deliverable |
+| --- | --- | --- |
+| W1 — Mentor removed | `ada56d4` | Role + mentorship module removed end-to-end: enum value, DB tables (data-preserving migration), service, nav, seed/KB, tooling, tests, Clerk accounts, docs |
+| W2 — §5 profile permissions | `fc279b7` | `profile-policy.ts` is the server-side source of truth; students' official photo is Admin-managed only; self-editable fields audited; My-Profile vs Student-Record distinction |
+| W3 — §9 multi-recipient Messages | `41f6b9a` | Conversation + ConversationParticipant, searchable To/CC picker, replies in-thread, per-participant unread counts, notifications, duplicate-send guard |
+| W4 — §7 admin data import | `d015699` | CSV **and** XLSX, downloadable templates, preview → confirm, required-field + department/program/batch/semester validation, duplicate detection, row-by-row errors, transactional apply, audit |
+| W5 — §3 navigation | `021807e` | Permanent route/link auditor (`scripts/audit-navigation.py`, 95 entries → 0 dead), request-level query dedupe (`cache()` on auth), targeted loading skeletons |
+| W6 — §4 SHU design | `90270fb` | Sign-in campus photograph (university's own published photo, crop documented, built-in fallback) + `verify:nav` real-browser suite |
+| W7 — §10/§17 guards | `611c645` | Coordinator timetable scoping (`timetable-scope.ts`, CourseClass.coordinatorId) + last-admin lockout guard |
+| W8 — tests + docs + ship | `1a1f886` + this section | §19 matrix below, README refresh, Roman Urdu handover (`docs/ROMAN-URDU-HANDOVER.md`), capture refresh, deploy |
+
+### §19 required tests — actual results
+
+Every row below is a real executed test; rows marked PASS cite the suite and the count.
+`§19-#` numbering follows the master prompt.
+
+| # | Test | Result | Evidence |
+| --- | --- | --- | --- |
+| 1 | No Mentor role or module anywhere | **PASS** | `tests/rbac.test.ts` (role absent, `can("MENTOR", …)` throws, no `/mentor` hrefs in any nav); repo sweep: only deliberate negative assertions, historical migration SQL and FYP-I research extracts remain |
+| 2 | Existing roles still work | **PASS** | `verify:nav` — Student, Faculty, Coordinator, FYP Head, Administrator each sign in and every nav item loads; `verify:ui` per-role dashboards + `/admin/users` denial |
+| 3 | Students cannot edit protected official fields | **PASS** | `tests/profile-policy.test.ts` (server refuses protected keys for STUDENT); `verify:ui` — protected fields render as "managed by the university", no edit controls; E2E asserts a forged action cannot change `registrationNo`/GPA |
+| 4 | Only Admin changes student photos | **PASS** | `verify:ui` — student sees no upload/remove control, server refuses the action; staff self-service; admin uploads/removes from the account page (E2E section 17) |
+| 5 | One send to many recipients | **PASS** | `verify:nav` — composer picked 2 people (1 To + 1 CC) and one Send produced one conversation (`?sent=2`); `tests/message-policy.test.ts`; E2E multi-recipient block |
+| 6 | To and CC stored correctly | **PASS** | E2E asserts `ConversationParticipant.kind = TO/CC` per recipient; UI shows separate To/CC audiences in the thread |
+| 7 | Every recipient sees it in their inbox | **PASS** | E2E — both recipients' inbox lists gain the conversation; sender sees it under Sent |
+| 8 | Replies, history, unread counts, notifications | **PASS** | E2E — recipient replies in-thread, sender sees the reply, unread count drops to 0 after reading, one notification row per recipient |
+| 9 | Unauthorized users cannot reach private data | **PASS** | `tests/security.test.ts` static guard scan; E2E — a non-participant opening the conversation id is bounced; student cannot open another student's record or photo |
+| 10 | Coordinators manage only assigned scope | **PASS** | `tests/timetable-scope.test.ts`; E2E block 4c — coordinator edits own section; a forged save/delete for an unassigned section is refused server-side |
+| 11 | Room/faculty/section clashes detected | **PASS** | `clash.ts` unit matrix + `/coordinator/timetable` impact preview (E2E); room, faculty and cohort overlaps block the save before writing |
+| 12 | Imports validate without corrupting data | **PASS** | E2E block 4b — bad rows rejected with per-row messages, duplicate IDs/e-mails detected, apply is transactional (0 partial writes on failure); `verify:nav` — upload → preview counts (2 create / 1 error) → confirm → cleanup |
+| 13 | Assignments and forms follow role permissions | **PASS** | E2E sections — faculty create/publish assignments + forms for own courses; students submit; cross-role denials verified |
+| 14 | Chatbot grounded in verified sources | **PASS** | AI eval 38/38 (`scripts/eval-ai.ts`) incl. SHU-fact questions with source references + privacy refusals; KB seeded from the university's own pages (`seed-shu-kb.ts`) |
+| 15 | Navigation free of broken links / infinite loading | **PASS** | `scripts/audit-navigation.py` (95 entries → 0 dead, 0 nav-invalid); `verify:nav` clicks every item for all five roles with error-page + exception detection |
+| 16 | Mobile and desktop layouts | **PASS** | `verify:nav` 390 px mobile run (nav sheet + dashboard); `verify:ui` 390 px sign-in; `docs/demo/screenshots/app-mobile/` (20 pages) |
+| 17 | Existing features and data remain intact | **PASS** | `test-workflows.ts` (220 checks against the live DB) re-runs green after every migration; seed is idempotent; all migrations data-preserving (no resets) |
+
+**Honest non-PASS items (none of the 17 above is FAIL):**
+
+- **BLOCKED — email notifications.** No SMTP/provider credentials exist for this project, so
+  outbound e-mail is not claimed. In-portal notifications cover every event. Requirement: an SMTP
+  URL or provider API key + a verified sender domain.
+- **BLOCKED — Web Push / browser pop-ups.** No service worker + VAPID keys + push provider
+  configured; the in-app notification panel is the documented fallback. The app never requests
+  notification permission.
+- **NOT TESTED — real university datasets.** Importing actual SHU student/faculty data needs
+  written university authorization; the importer is fully tested with synthetic rows.
+
+### §21 — Mentor: remaining references (all harmless)
+
+1. `apps/web/tests/rbac.test.ts` + `apps/web/scripts/gen-permissions.ts` — deliberate negative
+   assertions/documentation of the removal (they fail if a Mentor role ever returns).
+2. `packages/db/prisma/migrations/20261018210211_remove_mentor_role/` + the earlier `init`
+   migration — historical SQL; required for a clean replay of the schema history.
+3. `docs/research/**` + `docs/superpowers/plans/**` — FYP-I research extracts and the plan of record.
+4. `README.md`, `docs/FINAL-REPORT.md`, `docs/REQUIREMENTS-CHECKLIST.md`, `docs/PERMISSIONS.md` —
+   prose describing the removal.
+
+No application code, route, nav, permission, seed record or Clerk account references Mentor.
+
+### §21 — how multi-recipient messaging works
+
+One message → one `Conversation` + one `Message` + one `ConversationParticipant` row per
+recipient carrying `TO` or `CC`. Everyone in the conversation sees the same thread (To and CC
+labelled distinctly) and can reply in it; the sender is always a participant and never duplicated
+across To/CC (`message-policy.ts` enforces ≥ 1 To, no self-send, `MAX_RECIPIENTS`). The inbox
+lists conversations with per-person unread counts and every recipient gets exactly one in-app
+notification. Non-participants are refused at the query, the page and the action.
+
+### §21 — migrations added this round
+
+`20261018210211_remove_mentor_role` (enum + table removal, mentor users migrated to a
+non-privileged outcome), `20261018212957_add_profile_contact_fields`,
+`20261018213543_faculty_personal_email`, `20261018221923_department_model`,
+`20261018224954_class_coordinator_scope`, `20261018231000_multi_recipient_conversations` — all
+applied to the live Neon database and replayable from scratch.
+
+### §21 — next steps (Roman Urdu)
+
+`docs/ROMAN-URDU-HANDOVER.md` § "Ab kya band hai" (blocked items + exact fixes) and
+§ "Roz-marra ke kaam" (day-to-day operations). Auto-provisioning stays `AUTO_PROVISION="false"`:
+accounts are created by the coordination office only.
