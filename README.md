@@ -75,6 +75,8 @@ bun run scripts/eval-ai.ts           # 38-question AI retrieval eval (needs DATA
 bun run scripts/test-concurrency.ts  # last-GPU race acceptance test (needs DATABASE_URL)
 bun run verify:ui                    # real-browser: sign-in page + §5 photo policy (student read-only, staff self-service, admin-managed)
 bun run verify:nav                   # real-browser: every nav item × 5 roles, Back/Forward, Messages To+CC send, import preview→confirm, 390px nav sheet
+bun run verify:auth                  # real-browser: account activation (own password) + student→coordinator issue resolution
+bun run verify:accounts              # signs every demo persona in with the documented password
 python scripts/audit-navigation.py   # static route/link/nav auditor — 0 dead links, 0 nav-invalid entries
 ```
 
@@ -98,6 +100,8 @@ Demo accounts for all five roles: `DEMO-LOGIN.md`. Full operator guide
 | Attendance        | `/attendance`, `/faculty/attendance`, `/faculty/attendance/[classId]` | ✅ |
 | Marks & GPA       | `/marks`, `/faculty/marks(+[classId])`                    | ✅ |
 | Student search    | `/faculty/students(+[id])`, `/coordinator/students(+[id])` | ✅ |
+| Student issues    | `/issues` — raise an academic/administrative issue; `/coordinator/issues` — the coordinator desk (counters, status workflow, notes, permitted section/semester corrections, full history); every change notified + audited | ✅ |
+| Account activation | `/activate` — single-use, 24-hour activation link minted by an admin; the holder sets their own password (Clerk invitation e-mail kept as a secondary path) | ✅ |
 | Messaging         | `/messages` (conversation inbox · search · sent) — one send to many **To + CC** recipients, replies, per-part conversation unread counts, `/messages/new` searchable multi-select picker, `/messages/[id]` thread | ✅ |
 | Accounts & sign-in| `/admin/users(+[id])` lifecycle, `/sign-in`, `/forgot-password` | ✅ |
 | Audit log         | `/admin/audit`                                            | ✅ |

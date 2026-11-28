@@ -79,12 +79,55 @@ export async function getClerkAuthSummary(
 /**
  * Secure account activation: the account holder receives Clerk's invitation
  * email and sets their own password (never a plaintext password set by us).
+ *
+ * NOTE: the invitation e-mail itself is delivered by Clerk (on a development
+ * instance its link points at Clerk's hosted portal, not this site), so the
+ * flow is always paired with our own `/activate` link — see `createAccount`.
  */
 export async function inviteClerkUser(email: string, redirectUrl: string): Promise<{ id: string }> {
   return clerk<{ id: string }>("/invitations", {
     method: "POST",
     body: JSON.stringify({ email_address: email, redirect_url: redirectUrl }),
   });
+}
+
+/**
+ * Create the Clerk user up-front with NO password (`skip_password_requirement`)
+ * so the account holder can be handed a single-use activation link immediately
+ * — no waiting for an invitation e-mail to be delivered.
+ */
+export async function createClerkUser(email: string, fullName: string): Promise<{ id: string }> {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  const first = parts[0] ?? email.split("@")[0];
+  const last = parts.slice(1).join(" ");
+  const created = await clerk<{ id: string }>("/users", {
+    method: "POST",
+    body: JSON.stringify({
+      email_address: [email],
+      first_name: first,
+      ...(last ? { last_name: last } : {}),
+      skip_password_requirement: true,
+    }),
+  });
+  try {
+    await setClerkBypassClientTrust(created.id);
+  } catch {
+    // best-effort; the user.created webhook retries this
+  }
+  return created;
+}
+
+export type ClerkInvitationLite = {
+  id: string;
+  email_address: string;
+  status: "pending" | "accepted" | "revoked" | "expired" | string;
+};
+
+/** Truthful invitation state — Clerk returns pending even if the mail bounced. */
+export async function findPendingInvitation(email: string): Promise<ClerkInvitationLite | undefined> {
+  const page = await clerk<ClerkInvitationLite[]>("/invitations?limit=100&status=pending");
+  const target = email.toLowerCase();
+  return (Array.isArray(page) ? page : []).find((i) => i.email_address?.toLowerCase() === target);
 }
 
 /** Deactivating an account must actually block authentication, not just hide UI. */

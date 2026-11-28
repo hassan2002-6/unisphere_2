@@ -175,6 +175,9 @@ model User {
   correctionsRequested   DataCorrectionRequest[] @relation("CorrectionRequester")
   correctionsHandled     DataCorrectionRequest[] @relation("CorrectionHandler")
   coordinatedClasses CourseClass[] @relation("ClassCoordinator")
+  issuesRaised        StudentIssue[] @relation("IssueStudent")
+  issuesCoordinated   StudentIssue[] @relation("IssueCoordinator")
+  issueEvents         StudentIssueEvent[] @relation("IssueEventActor")
 }
 
 // ── Configurable university structure (§6/§7) ────────────────────────────
@@ -234,6 +237,7 @@ model CourseClass {
   results    CourseResult[]
   assignments Assignment[]
   complaints Complaint[]
+  issues     StudentIssue[]
 
   @@index([courseCode, section])
 }
@@ -974,4 +978,62 @@ model AdmitCardRule {
   feeClearanceEnabled Boolean  @default(false)
   examLabel           String   @default("Semester Examinations")
   updatedAt           DateTime @updatedAt
+}
+
+// ── Student issues → Course Coordinator resolution (§ demo phase 3) ──────
+enum IssueKind {
+  TIMETABLE_CONFLICT
+  SECTION_CORRECTION
+  SEMESTER_CORRECTION
+  MISSING_RESULT
+  COURSE_REGISTRATION
+  ENROLLMENT_CORRECTION
+  OTHER
+}
+
+enum IssueStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  WAITING_INFO
+  RESOLVED
+  REJECTED
+}
+
+model StudentIssue {
+  id            String       @id @default(cuid())
+  reference     String       @unique
+  studentId     String
+  student       User         @relation("IssueStudent", fields: [studentId], references: [id])
+  coordinatorId String?
+  coordinator   User?        @relation("IssueCoordinator", fields: [coordinatorId], references: [id])
+  courseClassId String?
+  courseClass   CourseClass? @relation(fields: [courseClassId], references: [id])
+  kind          IssueKind
+  status        IssueStatus  @default(SUBMITTED)
+  title         String
+  details       String
+  resolution    String?
+  decidedAt     DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  events        StudentIssueEvent[]
+
+  @@index([status])
+  @@index([studentId])
+  @@index([coordinatorId])
+}
+
+model StudentIssueEvent {
+  id         String       @id @default(cuid())
+  issueId    String
+  issue      StudentIssue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  actorId    String?
+  actor      User?        @relation("IssueEventActor", fields: [actorId], references: [id])
+  kind       String
+  fromStatus IssueStatus?
+  toStatus   IssueStatus?
+  note       String?
+  createdAt  DateTime     @default(now())
+
+  @@index([issueId])
 }

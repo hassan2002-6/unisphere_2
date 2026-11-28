@@ -116,15 +116,19 @@ export async function createAccountAction(formData: FormData): Promise<AccountAc
     });
 
     revalidatePath("/admin/users");
-    const invite =
+    const activation = result.activationUrl
+      ? "Hand the holder the activation link below (copy it — it is a secret, single-use and expires in 24 hours); they choose their own password there."
+      : `No activation link could be created${result.activationNote ? ` (${result.activationNote})` : ""}.`;
+    const email =
       result.invitation === "sent"
-        ? "An activation email was sent so they can set their own password."
+        ? `Clerk invitation created: ${result.invitationNote ?? "pending"}.`
         : result.invitation === "failed"
-          ? `Activation email failed (${result.invitationNote ?? "unknown error"}) — they can use “Forgot password” once email works.`
-          : "No activation email was sent (Clerk not configured).";
+          ? `Clerk invitation failed (${result.invitationNote ?? "unknown error"}) — e-mail delivery depends on the Clerk dashboard settings.`
+          : result.invitationNote ?? "No e-mail invitation was sent.";
     return {
       ok: true,
-      message: `Created ${result.institutionalId} for ${text(formData, "name")}. ${invite}`,
+      message: `Created ${result.institutionalId} for ${text(formData, "name")}. ${activation} ${email}`,
+      link: result.activationUrl,
     };
   } catch (error) {
     return {
@@ -160,7 +164,7 @@ export async function recoveryLinkAction(formData: FormData): Promise<AccountAct
     return {
       ok: true,
       message:
-        "Single-use recovery link (expires in 15 minutes). Share it privately with the account holder — it signs them straight in, then they should change their password.",
+        "Single-use activation link (expires in 24 hours). Share it privately — it opens UniSphere, signs the holder in once and asks them to set their own password.",
       link: url,
     };
   } catch (error) {

@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "capture:demo": "node scripts/capture-screenshots.mjs",
     "verify:ui": "node scripts/verify-signin-photo.mjs",
-    "verify:nav": "node scripts/verify-nav-flows.mjs"
+    "verify:nav": "node scripts/verify-nav-flows.mjs",
+    "verify:auth": "bun scripts/verify-auth-flows.mjs"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.9.4",

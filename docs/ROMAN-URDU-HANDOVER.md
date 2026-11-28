@@ -284,3 +284,91 @@ cd apps/web && bun run verify:nav             # real browser: nav + back/forward
 | `vercel` token expired | دوبارہ `vercel login` (device flow) |
 | Migration نامکمل لگی | `packages/db` میں `bun scripts/new-migration.sh <name>` دوبارہ نہ چلائیں — پہلے `ls prisma/migrations` دیکھیں، پھر `prisma migrate status` |
 | Local portal khula hai lekin data نہیں | env + `bun run db:seed` دوبارہ چلائیں |
+
+
+---
+
+## Naya account aur password (activation flow — 2026-11)
+
+**Pehle kya masla tha:** naya account banane par Clerk ka invitation email bhejta tha,
+lekin us email ka link **Clerk ke apne portal** (`*.clerk.accounts.dev`) par jata tha —
+UniSphere par nahi. Isi liye user password set nahi kar pata tha. Doosra masla: production
+par `NEXT_PUBLIC_APP_URL` set hi nahi tha, is liye invitation ka `redirect_url` sirf
+`/sign-in` (adha URL) ban raha tha.
+
+**Ab kya hota hai (jo cheez test ho chuki hai):**
+
+1. Admin `/admin/users` → **Create an account** form bharta hai (naam, email, role,
+   department, semester, section…). Admin **koi password nahi** likhta.
+2. Account bante hi UniSphere khud Clerk par ek passwordless user banata hai aur ek
+   **single-use activation link** deta hai:
+   `https://<aap-ka-domain>/activate?__clerk_ticket=…`
+   — ye link **UniSphere** par khulta hai, Clerk ke portal par nahi.
+3. Admin woh link (Copy button se) naye user ko **private channel** se deta hai
+   (WhatsApp, in-person, university email). Link 24 ghante tak chalta hai, ek hi dafa.
+4. Link kholne par UniSphere khud user ko sign in kar deta hai (ticket se) aur
+   **“Create your password”** form dikhata hai — password + confirm + show/hide +
+   rules (8+ characters, letter + number).
+5. Password save hote hi “Your password is set” aata hai aur user dashboard par chala
+   jata hai. Ab woh apne **email + password** se normal sign-in kar sakta hai.
+6. Admin ko result panel mein sach batya jata hai: activation link mila ya nahi, aur
+   Clerk invitation bana ya fail hua (email delivery Clerk ke account par depend karti hai).
+
+**Purana account, password bhool gaye?** `/forgot-password` → email par Clerk ka code
+(agar Clerk email configured hai). Agar email nahi aa rahi: admin `/admin/users/[id]` →
+**Create activation link** → wohi 24-ghante wala link user ko dein; woh UniSphere par
+apna naya password set kar lega. Password kabhi admin ko nazar nahi aata.
+
+**Email / invitation ka exact fix (Clerk dashboard):** Clerk **development** instance par
+invitation email ka link Clerk ke hosted portal par jata hai aur real Gmail par delivery
+bhi guaranteed nahi. Production ke liye:
+
+1. Clerk Dashboard → apna application → **Production instance** banayein (ya promote karein).
+2. **Configure → Email, SMS, SMTP** → apna SMTP provider (Resend / SendGrid / Gmail SMTP
+   app-password) add karein aur sender domain verify karein.
+3. **Configure → Paths / Domains** → primary domain `unisphere-hazel.vercel.app` (ya aapka
+   apna domain) set karein.
+4. Vercel → Project → **Settings → Environment Variables** →
+   `NEXT_PUBLIC_APP_URL = https://unisphere-hazel.vercel.app` (Production + Preview).
+   (App ab is ke bagair bhi request ke host se sahi link banati hai, lekin set karna behtar hai.)
+5. Dobara test: naya account banayein → invitation email check karein → link khulne par
+   `/activate` par aana chahiye.
+
+## Student issues → Course Coordinator resolution (naya module)
+
+- **Student:** sidebar → **My Issues** (`/issues`) → **Raise an issue**. Type chunein
+  (timetable clash, wrong section, wrong semester, missing result, registration,
+  enrollment, other), title aur details likhein → submit. Reference number milta hai
+  `ISS-2026-0001` style. Status: Submitted → Under review → Waiting for information →
+  Resolved / Rejected. Har badlav par notification aati hai.
+- **Coordinator:** sidebar → **Student Issues** (`/coordinator/issues`). Dashboard par
+  assigned students, pending, under review aur resolved ke counters. Issue kholne par
+  student ka record sath nazar aata hai. Wahan se:
+  - **Update the status** (note ke sath) — resolve/reject karte waqt note zaroori hai.
+  - **Correct the record** — sirf **section** aur **semester** (allowed). Grade/GPA/fee/
+    identity yahan se kabhi nahi badalte; un ke liye alag audited correction workflow hai.
+  - **Add an internal note** — student ko history mein nazar aata hai.
+- Har action **audit log** mein jata hai (`issue.create`, `issue.status`, `issue.note`,
+  `issue.correction`) aur student ko notification jati hai.
+- Coordinator sirf apne scope ke issues dekhta hai (apne department + assigned sections);
+  Coordination Office aur Admin sab dekh sakte hain.
+
+## Demo data (controlled)
+
+- 6 demo students ke paas sirf **1–2 realistic issues** hain (total 7), statuses
+  mukhtalif: 1 submitted, 2 under review, 1 waiting for information, 2 resolved,
+  1 rejected. Koi bhi student complaints/notifications se bhara hua nahi.
+- References `ISS-<year>-9xxx` sirf demo ke liye reserved hain; `bun run seed` dobara
+  chalane par wohi issues (timeline ke sath) reset ho jate hain.
+- `student2@shu.edu.pk` (Sara Khan) ab **PharmD** hai — demo dikhata hai ke portal sirf
+  Computer Science ke liye nahi.
+
+## Login troubleshooting (quick)
+
+| Nazar aa raha hai | Matlab | Fix |
+| --- | --- | --- |
+| “This account has no password” | account Google se bana ya password set nahi hua | admin se **activation link** lein (`/admin/users/[id]`) |
+| “verification code” maang raha hai | Clerk Device Trust | `bypass_client_trust` (link/clerk scripts set karte hain); ya activation link use karein |
+| Email par invitation nahi aayi | Clerk dev instance / SMTP nahi | activation link use karein; production ke liye upar wale 5 steps |
+| Link “invalid or expired” | 24 ghante guzar gaye / dobara use hua | admin se naya link |
+| `/account-disabled` | account deactivate hai | admin `/admin/users` se activate karein |

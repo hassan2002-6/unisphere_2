@@ -129,8 +129,9 @@ export function CreateAccountForm() {
         </label>
       </div>
       <p className="text-xs text-muted-foreground">
-        The account holder receives a Clerk invitation email and sets their own password — no password is ever set
-        here.
+        No password is set here. After creating the account you get a single-use <strong>activation link</strong> —
+        the holder opens it on UniSphere and chooses their own password. A Clerk invitation e-mail is also attempted;
+        if it doesn't arrive, hand over the activation link through a private channel.
       </p>
       <SubmitButton pendingLabel="Creating…">Create account</SubmitButton>
       <Result state={state} />
@@ -209,7 +210,7 @@ export function RecoveryLinkButton({ userId, disabled }: { userId: string; disab
         <input type="hidden" name="userId" value={userId} />
         <Button type="submit" variant="secondary" disabled={pending || disabled}>
           {pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <KeyRound className="mr-2 h-4 w-4" />}
-          Generate recovery link
+          Create activation link
         </Button>
       </form>
       <Result state={state} />

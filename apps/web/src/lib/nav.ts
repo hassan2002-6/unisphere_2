@@ -21,6 +21,7 @@ import {
   GraduationCap,
   Inbox,
   LayoutDashboard,
+  LifeBuoy,
   Library,
   Mail,
   Megaphone,
@@ -68,6 +69,7 @@ export const NAV_BY_ROLE: Record<Role, NavSection[]> = {
         { label: "Forms Center", href: "/forms", icon: FileText },
         { label: "My Submissions", href: "/submissions", icon: ClipboardList },
         { label: "Complaint Box", href: "/complaints", icon: MessageSquareWarning },
+        { label: "My Issues", href: "/issues", icon: LifeBuoy },
         { label: "FYP Application", href: "/fyp", icon: BookOpen },
       ],
     },
@@ -144,6 +146,7 @@ export const NAV_BY_ROLE: Record<Role, NavSection[]> = {
     {
       title: "Coordination",
       items: [
+        { label: "Student Issues", href: "/coordinator/issues", icon: LifeBuoy },
         { label: "Approvals", href: "/coordinator/approvals", icon: ClipboardCheck },
         { label: "Complaints", href: "/coordinator/complaints", icon: MessageSquareWarning },
         { label: "Students", href: "/coordinator/students", icon: UserSearch },

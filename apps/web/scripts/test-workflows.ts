@@ -32,6 +32,13 @@ import {
   sendMessage,
 } from "@/server/services/messages";
 import { listAudit, recordAudit } from "@/server/services/audit";
+import {
+  applyIssueCorrection,
+  createIssue,
+  decideIssue,
+  getIssue,
+  listIssues,
+} from "@/server/services/issues";
 import { listClashReports, reportClash, resolveClashReport } from "@/server/services/clash-reports";
 import {
   deleteSlot,
@@ -99,6 +106,7 @@ const cleanup = {
   submissionIds: [] as string[],
   complaintIds: [] as string[],
   complaintRouteIds: [] as string[],
+  issueIds: [] as string[],
   formSubmissionIds: [] as string[],
   correctionIds: [] as string[],
   templateIds: [] as string[],
@@ -548,6 +556,66 @@ async function main() {
   const restored = await prisma.user.findUniqueOrThrow({ where: { id: admin.id } });
   ok("the demo administrator was restored (data intact)", restored.isActive === true);
 
+  // ── 4d. Student issue → coordinator resolution (demo phase 3) ────────────
+  console.log("\n4d. Student issue → coordinator resolution");
+  const issueA = await createIssue(student, {
+    kind: "SECTION_CORRECTION",
+    title: `E2E issue ${Date.now()}`,
+    details:
+      "Automated workflow check: my record shows section A but my classes and attendance are in section B, please verify and correct the record.",
+  });
+  ok("a student issue gets an ISS reference", /^ISS-\d{4}-\d{4}$/.test(issueA.reference), issueA.reference);
+  const issueRow = await prisma.studentIssue.findUniqueOrThrow({ where: { id: issueA.id }, include: { events: true } });
+  ok("the issue is routed to the course coordinator", issueRow.coordinatorId === coordinator.id);
+  ok(
+    "the coordinator is notified of the new issue",
+    (await prisma.notification.count({ where: { userId: coordinator.id, link: `/coordinator/issues/${issueA.id}` } })) >= 1,
+  );
+  ok("the student sees it in their own list", (await listIssues(student, { limit: 50 })).rows.some((r) => r.id === issueA.id));
+  await expectThrow("a student cannot decide their own issue", async () => decideIssue(student, issueA.id, "RESOLVED", "done"));
+  await expectThrow("an unrelated role cannot decide an issue", async () => decideIssue(faculty, issueA.id, "RESOLVED", "done"));
+  await decideIssue(coordinator, issueA.id, "UNDER_REVIEW", "Checking the section list.");
+  await decideIssue(coordinator, issueA.id, "RESOLVED", "Section corrected after checking the list.");
+  await expectThrow("a closed issue cannot be reopened", async () => decideIssue(coordinator, issueA.id, "UNDER_REVIEW", "reopen"));
+  const issueDecided = await getIssue(coordinator, issueA.id);
+  ok("the resolution is stored with the status", issueDecided.status === "RESOLVED" && Boolean(issueDecided.resolution));
+  ok("the status history records every transition", issueDecided.events.filter((e) => e.kind === "STATUS").length >= 3);
+  ok(
+    "the student is notified of the outcome",
+    (await prisma.notification.count({ where: { userId: student.id, link: `/issues/${issueA.id}` } })) >= 1,
+  );
+  await expectThrow(
+    "official academic fields cannot be corrected from an issue",
+    async () => applyIssueCorrection(coordinator, issueA.id, "gpa", "4.00"),
+  );
+  await expectThrow(
+    "a non-coordinator cannot correct a record",
+    async () => applyIssueCorrection(faculty, issueA.id, "section", "B"),
+  );
+
+  const issueB = await createIssue(student, {
+    kind: "SECTION_CORRECTION",
+    title: `E2E correction ${Date.now()}`,
+    details:
+      "Automated correction check: after verifying the section list the record should say section B, not section A.",
+  });
+  await applyIssueCorrection(coordinator, issueB.id, "section", "B");
+  const profileAfter = await prisma.studentProfile.findUniqueOrThrow({ where: { userId: student.id } });
+  ok("a permitted correction updates the student record", profileAfter.section === "B");
+  const issueBRow = await prisma.studentIssue.findUniqueOrThrow({ where: { id: issueB.id }, include: { events: true } });
+  ok("the correction resolves the issue and records the change", issueBRow.status === "RESOLVED" && issueBRow.events.some((e) => e.kind === "CORRECTION"));
+  ok(
+    "issue actions reach the audit log",
+    (await prisma.auditLog.count({ where: { entityId: { in: [issueA.id, issueB.id] }, action: { startsWith: "issue." } } })) >= 3,
+  );
+  await expectThrow(
+    "a semester correction must be a real semester number",
+    async () => applyIssueCorrection(coordinator, issueB.id, "semester", "not-a-number"),
+  );
+  await prisma.studentProfile.update({ where: { userId: student.id }, data: { section: "A" } });
+  cleanup.issueIds.push(issueA.id, issueB.id);
+  ok("the demo student's section was restored", (await prisma.studentProfile.findUniqueOrThrow({ where: { userId: student.id } })).section === "A");
+
   // ── 5. Admin role change + audit ──────────────────────────────────────────
   console.log("\n5. Admin role change → audit → revert");
   const before = await prisma.user.findUniqueOrThrow({ where: { id: student2.id } });
@@ -753,9 +821,31 @@ async function main() {
   await expectThrow("creating a duplicate email is rejected", async () =>
     createAccount(admin, { name: "Duplicate", email: probeEmail, role: "STUDENT", skipInvitation: true }),
   );
-  await expectThrow("recovery for a never-activated account is refused", async () =>
-    initiateAccountRecovery(admin, created.userId),
+  const pendingLink = await initiateAccountRecovery(admin, created.userId);
+  ok(
+    "a never-activated account can be given an activation link",
+    pendingLink.url.includes("/activate?__clerk_ticket="),
+    "link withheld from logs",
   );
+  // The call creates the missing Clerk identity; remove it so the instance stays clean.
+  if (process.env.CLERK_SECRET_KEY) {
+    try {
+      const page = await (
+        await fetch("https://api.clerk.com/v1/users?limit=100", { headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` } })
+      ).json();
+      const match = (Array.isArray(page) ? page : []).find((u: { email_addresses?: { email_address?: string }[] }) =>
+        (u.email_addresses ?? []).some((e) => e.email_address?.toLowerCase() === probeEmail.toLowerCase()),
+      );
+      if (match) {
+        await fetch(`https://api.clerk.com/v1/users/${match.id}`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` },
+        });
+      }
+    } catch {
+      // cleanup is best-effort
+    }
+  }
 
   await setAccountActive(admin, created.userId, false);
   const deactivated = await prisma.user.findUniqueOrThrow({ where: { id: created.userId } });
@@ -770,7 +860,7 @@ async function main() {
   const accountAudit = await listAudit({ take: 200 });
   ok(
     "account lifecycle is audited",
-    ["account.create", "account.deactivate", "account.activate", "account.recovery_ticket"].every((a) =>
+    ["account.create", "account.deactivate", "account.activate", "account.activation_link"].every((a) =>
       accountAudit.some((t) => t.action === a && t.createdAt >= RUN_STARTED),
     ),
   );
@@ -1590,6 +1680,7 @@ async function main() {
     templates: (await prisma.formTemplate.deleteMany({ where: { id: { in: cleanup.templateIds } } })).count,
     timetableRevisions: (await prisma.timetableRevision.deleteMany({ where: { createdAt: { gte: RUN_STARTED } } })).count,
     accounts: (await prisma.user.deleteMany({ where: { id: { in: cleanup.accountIds } } })).count,
+    issues: (await prisma.studentIssue.deleteMany({ where: { id: { in: cleanup.issueIds } } })).count,
     notifications: (await prisma.notification.deleteMany({ where: { createdAt: { gte: RUN_STARTED } } })).count,
   };
   console.log(
@@ -1597,7 +1688,7 @@ async function main() {
       `${removed.messages} message(s) · ${removed.conversations} conversation(s) · ${removed.clashes} clash report(s) · ${removed.slots} session(s) · ` +
       `${removed.fyp} FYP application(s) · ${removed.classes} test class(es) · ${removed.assignments} assignment(s) · ` +
       `${removed.complaints} complaint(s) · ${removed.formSubmissions} form submission(s) · ${removed.templates} template(s) · ` +
-      `${removed.timetableRevisions} revision(s) · ${removed.corrections} correction(s) · ${removed.accounts} test account(s) · ` +
+      `${removed.timetableRevisions} revision(s) · ${removed.corrections} correction(s) · ${removed.issues} issue(s) · ${removed.accounts} test account(s) · ` +
       `${removed.notifications} notification(s)`,
   );
 

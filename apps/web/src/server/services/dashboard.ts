@@ -9,6 +9,7 @@ import {
   FlaskConical,
   GraduationCap,
   LayoutDashboard,
+  LifeBuoy,
   MessageSquareWarning,
   ScrollText,
   Users,
@@ -18,6 +19,7 @@ import { prisma } from "@/lib/db";
 import type { User } from "@unisphere/db";
 import { DAYS, formatDay, getClashReport, getClassesFor, minToLabel } from "@/server/services/schedule";
 import { listFacultyAssignments, listMyAssignments } from "@/server/services/assignments";
+import { issueOverview } from "@/server/services/issues";
 import type { StatTone } from "@/components/stat-card";
 
 export type DashboardStat = {
@@ -106,7 +108,7 @@ export async function getDashboard(user: User): Promise<DashboardData> {
     case "FACULTY":
       return facultyDashboard(user, day);
     case "COORDINATOR":
-      return coordinatorDashboard();
+      return coordinatorDashboard(user);
     case "FYP_HEAD":
       return fypHeadDashboard();
     case "ADMIN":
@@ -291,7 +293,7 @@ async function adminDashboard(): Promise<DashboardData> {
 }
 
 async function studentDashboard(user: User, day: string): Promise<DashboardData> {
-  const [classes, submissions, openComplaints, allocation, lastApp, profile, myAssignments] = await Promise.all([
+  const [classes, submissions, openComplaints, allocation, lastApp, profile, myAssignments, myIssues] = await Promise.all([
     todayClasses(user),
     prisma.formSubmission.findMany({
       where: { submittedById: user.id, status: { in: ["SUBMITTED", "UNDER_REVIEW"] } },
@@ -318,6 +320,12 @@ async function studentDashboard(user: User, day: string): Promise<DashboardData>
     }),
     prisma.studentProfile.findUnique({ where: { userId: user.id } }),
     listMyAssignments(user).catch(() => []),
+    prisma.studentIssue.findMany({
+      where: { studentId: user.id },
+      orderBy: { updatedAt: "desc" },
+      take: 4,
+      select: { id: true, reference: true, title: true, status: true, updatedAt: true },
+    }),
   ]);
 
   // Assignments still owed, nearest deadline first (submitted ones drop out).
@@ -403,6 +411,20 @@ async function studentDashboard(user: User, day: string): Promise<DashboardData>
         subtitle: `Submitted ${fmtDate(s.createdAt)}`,
         status: s.status,
         href: `/submissions/${s.id}`,
+      })),
+    },
+    {
+      title: "My issues",
+      icon: LifeBuoy,
+      href: "/issues",
+      hrefLabel: "All my issues",
+      emptyText: "No issues raised. Wrong section, a timetable clash, a missing result — raise it from My Issues.",
+      items: myIssues.map((i) => ({
+        id: i.id,
+        title: i.title,
+        subtitle: `${i.reference} · ${fmtDate(i.updatedAt)}`,
+        status: i.status,
+        href: `/issues/${i.id}`,
       })),
     },
     {
@@ -657,8 +679,8 @@ async function facultyDashboard(user: User, day: string): Promise<DashboardData>
   return { stats, panels };
 }
 
-async function coordinatorDashboard(): Promise<DashboardData> {
-  const [queue, complaints, internships, clashes, classCount, facultyCount] = await Promise.all([
+async function coordinatorDashboard(user: User): Promise<DashboardData> {
+  const [queue, complaints, internships, clashes, classCount, facultyCount, issueDesk] = await Promise.all([
     prisma.formSubmission.findMany({
       where: { status: { in: ["SUBMITTED", "UNDER_REVIEW"] }, template: { reviewerRole: "COORDINATOR" } },
       include: { template: true, submittedBy: { select: { name: true } } },
@@ -677,6 +699,7 @@ async function coordinatorDashboard(): Promise<DashboardData> {
     getClashReport().catch(() => ({ active: [], resolved: [] })),
     prisma.courseClass.count(),
     prisma.user.count({ where: { role: "FACULTY" } }),
+    issueOverview(user),
   ]);
 
   const stats: DashboardStat[] = [
@@ -705,6 +728,14 @@ async function coordinatorDashboard(): Promise<DashboardData> {
       href: "/coordinator/complaints",
     },
     {
+      label: "Student issues",
+      value: issueDesk.pending,
+      hint: issueDesk.pending ? "Waiting for you" : "Desk is clear",
+      icon: LifeBuoy,
+      tone: issueDesk.pending ? "warning" : "success",
+      href: "/coordinator/issues",
+    },
+    {
       label: "Scheduled classes",
       value: classCount,
       hint: `${facultyCount} faculty · ${internships} open internships`,
@@ -728,6 +759,20 @@ async function coordinatorDashboard(): Promise<DashboardData> {
         meta: c.day ? `${formatDay(c.day)} ${minToLabel(c.startMin)}–${minToLabel(c.endMin)}` : undefined,
         status: "OPEN",
         href: "/coordinator/clashes",
+      })),
+    },
+    {
+      title: "Student issues",
+      icon: LifeBuoy,
+      href: "/coordinator/issues",
+      hrefLabel: "Issue desk",
+      emptyText: "No open student issues — the desk is clear.",
+      items: issueDesk.recent.map((i) => ({
+        id: i.id,
+        title: i.title,
+        subtitle: `${i.student.name} · ${i.reference}`,
+        status: i.status,
+        href: `/coordinator/issues/${i.id}`,
       })),
     },
     {

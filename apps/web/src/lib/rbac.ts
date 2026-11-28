@@ -38,7 +38,8 @@ export type Capability =
   | "profiles.manage"
   | "corrections.request"
   | "corrections.manage"
-  | "admitcards.manage";
+  | "admitcards.manage"
+  | "issues.manage";
 
 const MATRIX: Record<Role, readonly Capability[]> = {
   STUDENT: [
@@ -77,6 +78,7 @@ const MATRIX: Record<Role, readonly Capability[]> = {
     "reports.view",
     "audit.view",
     "corrections.request",
+    "issues.manage",
   ],
   FYP_HEAD: [
     "forms.review",
@@ -116,6 +118,7 @@ const MATRIX: Record<Role, readonly Capability[]> = {
     "corrections.request",
     "corrections.manage",
     "admitcards.manage",
+    "issues.manage",
   ],
 } as const;
 
@@ -168,4 +171,5 @@ export const CAPABILITY_LABELS: Record<Capability, string> = {
   "corrections.request": "Request corrections to student records",
   "corrections.manage": "Review and apply data correction requests",
   "admitcards.manage": "Configure admit-card eligibility and issue previews",
+  "issues.manage": "Resolve student issues from the coordinator desk",
 };

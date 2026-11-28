@@ -65,8 +65,8 @@ async function main() {
     email: "student2@shu.edu.pk",
     name: "Sara Khan",
     role: "STUDENT",
-    department: "Computer Science",
-    registrationNo: "S22CSC002",
+    department: "Doctor of Pharmacy",
+    registrationNo: "S22PHM002",
   });
   const faculty = await upsertUser({
     email: "faculty@shu.edu.pk",
@@ -104,8 +104,8 @@ async function main() {
   });
   await prisma.studentProfile.upsert({
     where: { userId: student2.id },
-    update: { section: "A" },
-    create: { userId: student2.id, semester: 7, batch: "BSCS-2023", section: "A", program: "BSCS" },
+    update: { section: "A", program: "PharmD", batch: "PharmD-2022" },
+    create: { userId: student2.id, semester: 7, batch: "PharmD-2022", section: "A", program: "PharmD" },
   });
   await prisma.facultyProfile.upsert({
     where: { userId: faculty.id },
@@ -1328,6 +1328,248 @@ async function main() {
   if (coordinatorUser) {
     const assigned = await prisma.courseClass.updateMany({ where: { coordinatorId: null }, data: { coordinatorId: coordinatorUser.id } });
     console.log(`✓ ${assigned.count} section(s) assigned to the course coordinator`);
+  }
+
+  // ── Controlled demo issues (one or two per demo student) ─────────────────
+  // Realistic academic/administrative cases with a full timeline, so the
+  // coordinator desk demonstrates live resolution without flooding a student
+  // with noise. References ISS-<year>-9xxx are reserved for demo data and
+  // re-seeded idempotently.
+  if (coordinatorUser) {
+    const demo = await prisma.user.findMany({
+      where: {
+        email: {
+          in: [
+            "student@shu.edu.pk",
+            "student2@shu.edu.pk",
+            "student4@shu.edu.pk",
+            "student5@shu.edu.pk",
+            "student6@shu.edu.pk",
+            "student7@shu.edu.pk",
+          ],
+        },
+      },
+      include: { studentProfile: true },
+    });
+    const byEmail = new Map(demo.map((u) => [u.email, u]));
+    const year = new Date().getFullYear();
+    const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000);
+
+    type SpecEvent = { actor: "student" | "staff"; kind: string; from?: string; to?: string; note: string; at: Date };
+    type Spec = {
+      key: string;
+      seq: number;
+      kind: "SECTION_CORRECTION" | "TIMETABLE_CONFLICT" | "SEMESTER_CORRECTION" | "COURSE_REGISTRATION" | "MISSING_RESULT" | "ENROLLMENT_CORRECTION";
+      status: "SUBMITTED" | "UNDER_REVIEW" | "WAITING_INFO" | "RESOLVED" | "REJECTED";
+      title: string;
+      details: string;
+      resolution: string | null;
+      createdAt: Date;
+      decidedAt?: Date;
+      events: SpecEvent[];
+    };
+
+    const specs: Spec[] = [
+      {
+        key: "student@shu.edu.pk",
+        seq: 1,
+        kind: "SECTION_CORRECTION",
+        status: "SUBMITTED",
+        title: "My record shows section A but my classes are in section B",
+        details:
+          "My student record says section A, but I have been attending section B since the semester started and my attendance is marked there. My timetable in the portal shows the section A slots, which clash with my mathematics class. Please correct the section so the timetable matches.",
+        resolution: null,
+        createdAt: daysAgo(2),
+        events: [{ actor: "student", kind: "STATUS", to: "SUBMITTED", note: "Issue submitted", at: daysAgo(2) }],
+      },
+      {
+        key: "student@shu.edu.pk",
+        seq: 2,
+        kind: "TIMETABLE_CONFLICT",
+        status: "UNDER_REVIEW",
+        title: "Two lectures scheduled at the same time on Tuesday",
+        details:
+          "CS-411 (Data Mining) and CS-413 (Cloud Computing) are both scheduled Tuesday 11:00-12:30 for section A, in rooms CS-2 and CS-5. I cannot attend both. One of the slots needs to move.",
+        resolution: null,
+        createdAt: daysAgo(6),
+        events: [
+          { actor: "student", kind: "STATUS", to: "SUBMITTED", note: "Issue submitted", at: daysAgo(6) },
+          {
+            actor: "staff",
+            kind: "STATUS",
+            from: "SUBMITTED",
+            to: "UNDER_REVIEW",
+            note: "Checking the published timetable against the room bookings.",
+            at: daysAgo(4),
+          },
+        ],
+      },
+      {
+        key: "student2@shu.edu.pk",
+        seq: 3,
+        kind: "SEMESTER_CORRECTION",
+        status: "WAITING_INFO",
+        title: "Semester shown as 8, but I am registered in semester 7",
+        details:
+          "The portal shows my semester as 8. My registration slip for this term is for semester 7 and my courses are all semester-7 courses. Please correct the semester on my record.",
+        resolution: null,
+        createdAt: daysAgo(5),
+        events: [
+          { actor: "student", kind: "STATUS", to: "SUBMITTED", note: "Issue submitted", at: daysAgo(5) },
+          { actor: "staff", kind: "STATUS", from: "SUBMITTED", to: "UNDER_REVIEW", note: "Reviewing the registration record.", at: daysAgo(3) },
+          {
+            actor: "staff",
+            kind: "STATUS",
+            from: "UNDER_REVIEW",
+            to: "WAITING_INFO",
+            note: "Please quote your registration slip number so I can verify the semester before changing the record.",
+            at: daysAgo(1),
+          },
+        ],
+      },
+      {
+        key: "student4@shu.edu.pk",
+        seq: 4,
+        kind: "COURSE_REGISTRATION",
+        status: "RESOLVED",
+        title: "Registration for MGT-201 did not go through",
+        details:
+          "I submitted the course registration form before the deadline but MGT-201 is not on my timetable and the portal says I am not enrolled. I need the course to complete my semester load.",
+        resolution:
+          "MGT-201 was added to your enrolment and the section B slot now appears on your timetable. No fee adjustment is needed because the course is within your semester load.",
+        createdAt: daysAgo(12),
+        decidedAt: daysAgo(9),
+        events: [
+          { actor: "student", kind: "STATUS", to: "SUBMITTED", note: "Issue submitted", at: daysAgo(12) },
+          { actor: "staff", kind: "STATUS", from: "SUBMITTED", to: "UNDER_REVIEW", note: "Checking the registration batch.", at: daysAgo(11) },
+          {
+            actor: "staff",
+            kind: "STATUS",
+            from: "UNDER_REVIEW",
+            to: "RESOLVED",
+            note: "MGT-201 was added to your enrolment and the section B slot now appears on your timetable.",
+            at: daysAgo(9),
+          },
+        ],
+      },
+      {
+        key: "student5@shu.edu.pk",
+        seq: 5,
+        kind: "MISSING_RESULT",
+        status: "UNDER_REVIEW",
+        title: "CS-411 result is missing from my marks",
+        details:
+          "I sat the CS-411 final exam and my attendance is complete, but the marks page shows no result for the course. My other results are published. Please check whether my script was recorded.",
+        resolution: null,
+        createdAt: daysAgo(4),
+        events: [
+          { actor: "student", kind: "STATUS", to: "SUBMITTED", note: "Issue submitted", at: daysAgo(4) },
+          {
+            actor: "staff",
+            kind: "STATUS",
+            from: "SUBMITTED",
+            to: "UNDER_REVIEW",
+            note: "Asked the course instructor to confirm the script was received; official marks can only change through the academic correction workflow.",
+            at: daysAgo(2),
+          },
+        ],
+      },
+      {
+        key: "student6@shu.edu.pk",
+        seq: 6,
+        kind: "TIMETABLE_CONFLICT",
+        status: "RESOLVED",
+        title: "Clash between my section and another section in the same room",
+        details:
+          "On Wednesday 09:00 the portal shows two classes in room CS-2 for section A and section B at the same time. I am in section A and could not find a seat.",
+        resolution:
+          "The section B slot was moved to room CS-6 for Wednesday 09:00 - your section A slot is unchanged and the timetable now shows the corrected room.",
+        createdAt: daysAgo(15),
+        decidedAt: daysAgo(13),
+        events: [
+          { actor: "student", kind: "STATUS", to: "SUBMITTED", note: "Issue submitted", at: daysAgo(15) },
+          { actor: "staff", kind: "STATUS", from: "SUBMITTED", to: "UNDER_REVIEW", note: "Checked the room bookings.", at: daysAgo(14) },
+          { actor: "staff", kind: "CORRECTION", note: "Timetable slot moved: section B, Wednesday 09:00, room CS-2 -> CS-6", at: daysAgo(13) },
+          {
+            actor: "staff",
+            kind: "STATUS",
+            from: "UNDER_REVIEW",
+            to: "RESOLVED",
+            note: "The section B slot was moved to room CS-6 - your slot is unchanged.",
+            at: daysAgo(13),
+          },
+        ],
+      },
+      {
+        key: "student7@shu.edu.pk",
+        seq: 7,
+        kind: "ENROLLMENT_CORRECTION",
+        status: "REJECTED",
+        title: "Request to drop a course after the add/drop deadline",
+        details:
+          "I want to drop CS-405 because my timetable is too heavy this semester. I know the add/drop window has closed, but I am requesting an exception.",
+        resolution:
+          "Course changes after the add/drop deadline need the Dean's written approval and are handled by the academic office, not the coordinator. Your request was closed here; please submit the late-change form with the Dean's approval.",
+        createdAt: daysAgo(8),
+        decidedAt: daysAgo(7),
+        events: [
+          { actor: "student", kind: "STATUS", to: "SUBMITTED", note: "Issue submitted", at: daysAgo(8) },
+          {
+            actor: "staff",
+            kind: "STATUS",
+            from: "SUBMITTED",
+            to: "REJECTED",
+            note: "Course changes after the add/drop deadline need the Dean's written approval and are handled by the academic office.",
+            at: daysAgo(7),
+          },
+        ],
+      },
+    ];
+
+    let seeded = 0;
+    for (const spec of specs) {
+      const student = byEmail.get(spec.key);
+      if (!student) continue;
+      const reference = `ISS-${year}-9${String(spec.seq).padStart(3, "0")}`;
+      const issue = await prisma.studentIssue.upsert({
+        where: { reference },
+        update: {
+          coordinatorId: coordinatorUser.id,
+          kind: spec.kind,
+          status: spec.status,
+          title: spec.title,
+          details: spec.details,
+          resolution: spec.resolution,
+          decidedAt: spec.decidedAt ?? null,
+        },
+        create: {
+          reference,
+          studentId: student.id,
+          coordinatorId: coordinatorUser.id,
+          kind: spec.kind,
+          status: spec.status,
+          title: spec.title,
+          details: spec.details,
+          resolution: spec.resolution,
+          decidedAt: spec.decidedAt ?? null,
+          createdAt: spec.createdAt,
+        },
+      });
+      await prisma.studentIssueEvent.deleteMany({ where: { issueId: issue.id } });
+      await prisma.studentIssueEvent.createMany({
+        data: spec.events.map((e) => ({
+          issueId: issue.id,
+          actorId: e.actor === "student" ? student.id : coordinatorUser.id,
+          kind: e.kind,
+          fromStatus: e.from ?? null,
+          toStatus: e.to ?? null,
+          note: e.note,
+          createdAt: e.at,
+        })),
+      });
+      seeded += 1;
+    }
+    console.log(`✓ ${seeded} controlled demo issues (one or two per demo student)`);
   }
 
   console.log("── seed complete ──────────────────────────────");

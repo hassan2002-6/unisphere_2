@@ -234,7 +234,7 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Status &amp; recovery</CardTitle>
+              <CardTitle className="text-base">Status &amp; activation</CardTitle>
               <CardDescription>
                 Deactivation blocks sign-in at the authentication provider — records stay archived, nothing is
                 deleted.
@@ -244,8 +244,9 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
               <AccountStatusButton userId={user.id} active={user.isActive} disabled={isMe} />
               <RecoveryLinkButton userId={user.id} disabled={!user.isActive} />
               <p className="text-xs text-muted-foreground">
-                The recovery link is single-use and expires in 15 minutes; share it through a private channel. The
-                account holder can also reset their own password from the sign-in page.
+                The activation link opens UniSphere on any device, signs the holder in once and asks them to create
+                their own password — it is single-use and expires in 24 hours, so share it through a private channel.
+                It works even if the invitation e-mail never arrived.
               </p>
             </CardContent>
           </Card>

@@ -1,17 +1,19 @@
 import { prisma } from "@/lib/db";
 import type { Role, User } from "@unisphere/db";
 import { can } from "@/lib/rbac";
+import { activationPath, appBaseUrl } from "@/lib/app-url";
 import { recordAudit } from "./audit";
 import { ServiceError } from "./forms";
 import {
   ClerkAdminError,
   clerkConfigured,
   createClerkSignInToken,
+  createClerkUser,
   findClerkUserByEmail,
+  findPendingInvitation,
   getClerkAuthSummary,
   inviteClerkUser,
   setClerkBanned,
-  setClerkBypassClientTrust,
 } from "@/server/clerk-admin";
 
 /**
@@ -144,11 +146,25 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export type CreateAccountResult = {
   userId: string;
   institutionalId: string;
+  /** Clerk invitation (the e-mail path) — `sent` means Clerk accepted it as pending. */
   invitation: "sent" | "failed" | "skipped";
   invitationNote?: string;
+  /** Our own single-use activation link — always offered, e-mail or no e-mail. */
+  activationUrl?: string;
+  activationNote?: string;
 };
 
-/** Admin: create an account + DB row, then invite the holder through Clerk. */
+/**
+ * Admin: create an account + DB row, then hand the holder a secure way to set
+ * their own password.
+ *
+ * Order matters: the Clerk user is created FIRST (passwordless) so a single-use
+ * activation ticket can be minted immediately. The Clerk invitation e-mail is
+ * still attempted, but it is never the only path — on a development Clerk
+ * instance that e-mail links to Clerk's hosted portal, and delivery can't be
+ * confirmed from here. The admin sees the real invitation status, and can copy
+ * our own activation link through a private channel.
+ */
 export async function createAccount(actor: User, input: CreateAccountInput): Promise<CreateAccountResult> {
   requireUsersManage(actor);
   const name = input.name.trim();
@@ -170,9 +186,28 @@ export async function createAccount(actor: User, input: CreateAccountInput): Pro
   });
   if (clash) throw new ServiceError("duplicate", `University ID ${institutionalId} is already in use`, 409);
 
+  const base = await appBaseUrl();
+
+  // ── Clerk identity first (passwordless) so activation can be issued at once ──
+  let clerkId: string | null = null;
+  let activationUrl: string | undefined;
+  let activationNote: string | undefined;
+  if (clerkConfigured()) {
+    try {
+      const clerkUser = (await findClerkUserByEmail(email)) ?? (await createClerkUser(email, name));
+      clerkId = clerkUser.id;
+      const token = await createClerkSignInToken(clerkUser.id, 24 * 3600);
+      activationUrl = `${base}${activationPath(token)}`;
+    } catch (e) {
+      activationNote = e instanceof ClerkAdminError ? `Clerk: ${e.message}` : "Clerk user could not be created";
+    }
+  } else {
+    activationNote = "CLERK_SECRET_KEY is not configured on this deployment";
+  }
+
   const user = await prisma.user.create({
     data: {
-      clerkId: `pending:${crypto.randomUUID()}`,
+      clerkId: clerkId ?? `pending:${crypto.randomUUID()}`,
       email,
       name,
       role: input.role,
@@ -204,25 +239,19 @@ export async function createAccount(actor: User, input: CreateAccountInput): Pro
     },
   });
 
-  // Secure activation: invitation email → the holder sets their own password.
+  // ── Clerk invitation e-mail (best-effort; status reported truthfully) ──
   let invitation: CreateAccountResult["invitation"] = "skipped";
   let invitationNote: string | undefined;
   if (input.skipInvitation) {
     invitationNote = "Invitation skipped (automation)";
   } else if (clerkConfigured()) {
     try {
-      const base = process.env.NEXT_PUBLIC_APP_URL ?? "";
-      await inviteClerkUser(email, `${base}/sign-in`);
+      const created = await inviteClerkUser(email, `${base}/activate`);
+      const pending = await findPendingInvitation(email).catch(() => undefined);
       invitation = "sent";
-      // The invitation may already have materialised the Clerk user — make it
-      // bypass Device Trust so the first sign-in doesn't dead-end on an
-      // undeliverable email code (the webhook covers later-acceptance paths).
-      try {
-        const invited = await findClerkUserByEmail(email);
-        if (invited) await setClerkBypassClientTrust(invited.id);
-      } catch {
-        // best-effort; user.created webhook retries this
-      }
+      invitationNote = pending
+        ? `Clerk invitation ${created.id} is pending — e-mail delivery is handled by Clerk (${base.includes("localhost") ? "development" : "check the Clerk e-mail settings"}), so use the activation link below if it doesn't arrive.`
+        : `Clerk invitation ${created.id} was accepted but its status could not be read back.`;
     } catch (e) {
       invitation = "failed";
       invitationNote = e instanceof ClerkAdminError ? e.message : "Clerk request failed";
@@ -237,10 +266,10 @@ export async function createAccount(actor: User, input: CreateAccountInput): Pro
     entity: "User",
     entityId: user.id,
     summary: `Created ${input.role} account ${institutionalId} (${email})`,
-    meta: { role: input.role, institutionalId, invitation },
+    meta: { role: input.role, institutionalId, invitation, activationLink: Boolean(activationUrl) },
   });
 
-  return { userId: user.id, institutionalId, invitation, invitationNote };
+  return { userId: user.id, institutionalId, invitation, invitationNote, activationUrl, activationNote };
 }
 
 /** Admin: activate / deactivate. Deactivation also blocks Clerk sign-in. */
@@ -280,37 +309,34 @@ export async function setAccountActive(actor: User, userId: string, active: bool
 }
 
 /**
- * Admin-assisted recovery: mint a single-use sign-in ticket for the account
- * holder. The ticket is shown once in the admin UI (never logged, never
- * emailed by us) and expires in 15 minutes.
+ * Admin-assisted activation / recovery: mint a single-use sign-in ticket for
+ * the account holder and point it at our own `/activate` page, where they set
+ * (or replace) their own password. Works for rows that were never activated —
+ * the Clerk user is created on demand. The link is shown once in the admin UI,
+ * expires in 24 hours and is never logged.
  */
 export async function initiateAccountRecovery(actor: User, userId: string): Promise<{ url: string }> {
   requireUsersManage(actor);
   const target = await prisma.user.findUnique({ where: { id: userId } });
   if (!target) throw new ServiceError("not_found", "Account not found", 404);
   if (!clerkConfigured()) throw new ServiceError("not_configured", "CLERK_SECRET_KEY is not configured", 500);
+
+  const clerkUser = (await findClerkUserByEmail(target.email)) ?? (await createClerkUser(target.email, target.name));
   if (target.clerkId.startsWith("pending:")) {
-    throw new ServiceError(
-      "not_activated",
-      "This account was never activated — send a new invitation instead",
-      409,
-    );
+    await prisma.user.update({ where: { id: target.id }, data: { clerkId: clerkUser.id } });
   }
 
-  const clerkUser = await findClerkUserByEmail(target.email);
-  if (!clerkUser) throw new ServiceError("not_found", "No Clerk account for this email", 404);
-
-  const token = await createClerkSignInToken(clerkUser.id, 900);
+  const token = await createClerkSignInToken(clerkUser.id, 24 * 3600);
   await recordAudit({
     actorId: actor.id,
-    action: "account.recovery_ticket",
+    action: "account.activation_link",
     entity: "User",
     entityId: userId,
-    summary: `Issued a single-use recovery link for ${target.email}`,
+    summary: `Issued a single-use activation link for ${target.email}`,
   });
 
-  const base = process.env.NEXT_PUBLIC_APP_URL ?? "";
-  return { url: `${base}/sign-in?ticket=${encodeURIComponent(token)}` };
+  const base = await appBaseUrl();
+  return { url: `${base}${activationPath(token)}` };
 }
 
 /** Admin: correct permitted account information (role stays out of this call). */

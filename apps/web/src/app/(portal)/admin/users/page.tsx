@@ -182,7 +182,7 @@ export default async function AdminUsersPage({
         </Alert>
       ) : (
         <>
-          <details className="rounded-xl border bg-card px-5 py-4">
+          <details open className="rounded-xl border bg-card px-5 py-4">
             <summary className="cursor-pointer text-sm font-semibold">
               Create an account{" "}
               <span className="font-normal text-muted-foreground">

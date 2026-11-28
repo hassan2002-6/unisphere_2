@@ -9,6 +9,7 @@ const isPublicRoute = createRouteMatcher([
   "/",
   "/sign-in(.*)",
   "/sign-up(.*)",
+  "/activate(.*)",
   "/forgot-password(.*)",
   "/sso-callback(.*)",
   "/account-disabled",
