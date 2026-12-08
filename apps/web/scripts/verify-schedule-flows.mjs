@@ -335,7 +335,15 @@ async function main() {
 
       const stuExams = await launch("student-exams", 9937);
       try {
-        await signIn(stuExams, "student@shu.edu.pk");
+        // Asserted + retried: a swallowed sign-in here used to look like "the
+        // student's exam page is empty", which points at the wrong subsystem.
+        let examStudentIn = await signIn(stuExams, "student@shu.edu.pk");
+        for (let attempt = 0; attempt < 2 && !examStudentIn; attempt++) {
+          await sleep(3000);
+          examStudentIn = await signIn(stuExams, "student@shu.edu.pk");
+        }
+        check("the exam-page student session is established", examStudentIn, await stuExams.js("location.pathname"));
+        if (!examStudentIn) return finish();
         await stuExams.send("Page.navigate", { url: `${BASE}/exams` });
         let examText = "";
         for (let i = 0; i < 180; i++) {
