@@ -101,6 +101,7 @@ enum NotificationType {
   MESSAGE
   CLASH
   ASSIGNMENT
+  ENROLLMENT
 }
 
 enum DayOfWeek {
@@ -160,6 +161,8 @@ model User {
   conversationsCreated      Conversation[]            @relation("ConversationCreator")
   conversationParticipations ConversationParticipant[] @relation("ConversationParticipant")
   enrollments            Enrollment[]            @relation("EnrollmentStudent")
+  enrollmentRequests     EnrollmentRequest[]     @relation("EnrollmentRequester")
+  enrollmentDecisions    EnrollmentRequest[]     @relation("EnrollmentDecider")
   auditLogs              AuditLog[]              @relation("AuditActor")
   clashReports           ClashReport[]           @relation("ClashReporter")
   clashReportsHandled    ClashReport[]           @relation("ClashHandler")
@@ -232,6 +235,7 @@ model CourseClass {
   slots      TimetableSlot[]
   exams      ExamSchedule[]
   enrollments Enrollment[]
+  enrollmentRequestItems EnrollmentRequestItem[]
   attendance AttendanceRecord[]
   assessments Assessment[]
   results    CourseResult[]
@@ -253,6 +257,48 @@ model Enrollment {
   class      CourseClass @relation(fields: [classId], references: [id], onDelete: Cascade)
 
   @@unique([studentId, classId])
+  @@index([classId])
+}
+
+/**
+ * Student course-enrollment request (§ enrolment module).
+ *
+ * A student submits ONE request containing one or more classes; a coordinator
+ * approves or rejects the whole request. Approving writes real `Enrollment`
+ * rows, so the timetable/exam pages pick the courses up with no extra wiring.
+ * The request is kept after the decision as the audit trail of who asked for
+ * what and who decided it.
+ */
+model EnrollmentRequest {
+  id           String    @id @default(cuid())
+  studentId    String
+  status       String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  /** Student's note to the coordinator (optional). */
+  note         String?
+  /** Coordinator's reason — required when rejecting. */
+  reviewNote   String?
+  decidedById  String?
+  decidedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  student      User      @relation("EnrollmentRequester", fields: [studentId], references: [id], onDelete: Cascade)
+  decidedBy    User?     @relation("EnrollmentDecider", fields: [decidedById], references: [id])
+  items        EnrollmentRequestItem[]
+
+  @@index([status])
+  @@index([studentId])
+}
+
+model EnrollmentRequestItem {
+  id         String            @id @default(cuid())
+  requestId  String
+  classId    String
+  /** Credit hours captured at submission time, for the record. */
+  credits    Int?
+  request    EnrollmentRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  class      CourseClass       @relation(fields: [classId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, classId])
   @@index([classId])
 }
 

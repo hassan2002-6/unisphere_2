@@ -75,6 +75,7 @@ export async function getScheduleData(user: User) {
       courseCode: c.courseCode,
       section: c.section,
       semester: c.semester,
+      department: c.department,
     })),
   );
 
@@ -89,6 +90,12 @@ export async function getScheduleData(user: User) {
       hall: e.hall,
       section: c.section,
       facultyId: c.facultyId,
+      // The exam's own class identity and term: labels stay truthful and the
+      // exam-vs-class check only compares classes running in that same term.
+      term: c.semester,
+      courseCode: c.courseCode,
+      className: c.title,
+      department: c.department,
     })),
   );
 

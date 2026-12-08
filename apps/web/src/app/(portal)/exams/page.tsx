@@ -64,17 +64,24 @@ export default async function ExamsPage() {
     .flatMap((c) => c.exams.map((e) => ({ exam: e, cls: c })))
     .sort((a, b) => a.exam.date.getTime() - b.exam.date.getTime() || a.exam.startMin - b.exam.startMin);
 
-  // Map exam id → clash kinds, using the exam-side id from each clash.
+  // Map exam id → the clashes themselves (not just their kind), so the table can
+  // explain "CS-301 exam on 15 Dec 09:00–11:00 overlaps CS-302 (A) TUE 09:00–11:00"
+  // instead of showing a bare "Exam vs class" badge.
   const examIds = new Set(data.exams.map((e) => e.id));
-  const examClashes = new Map<string, ClashKind[]>();
+  const examClashes = new Map<string, { kind: ClashKind; detail: string; other: string }[]>();
   for (const c of data.clashes) {
     if (!EXAM_CLASH_KINDS.includes(c.kind)) continue;
     const examId = examIds.has(c.a.id) ? c.a.id : c.b.id;
+    const other = examId === c.a.id ? c.b.label : c.a.label;
     const list = examClashes.get(examId) ?? [];
-    list.push(c.kind);
-    examClashes.set(examId, list);
+    // One conflict can fire on several weekdays (an exam day catches every class
+    // taught that weekday). Keep the first explanation per conflicting class so
+    // the table reads as a list of classes, not a wall of repeated badges.
+    if (!list.some((x) => x.other === other && x.kind === c.kind)) {
+      list.push({ kind: c.kind, detail: c.detail, other });
+      examClashes.set(examId, list);
+    }
   }
-
   const upcoming = examRows.filter(({ exam }) => exam.date.getTime() >= Date.now() - 12 * 60 * 60 * 1000);
   const next = upcoming[0];
   const flagged = examRows.filter(({ exam }) => (examClashes.get(exam.id) ?? []).length > 0).length;
@@ -247,18 +254,27 @@ export default async function ExamsPage() {
                       </TableCell>
                       <TableCell>
                         <span className="font-mono text-xs text-muted-foreground">{cls.courseCode}</span>
-                        <span className="ml-2">{exam.courseTitle}</span>
+                        {/* The exam's own title may repeat the code after the seed
+                            correction ("CS-301 Data Structures…"), so it is stripped. */}
+                        <span className="ml-2">{exam.courseTitle.replace(new RegExp(`^${cls.courseCode}\\s*`), "")}</span>
                         <p className="text-xs text-muted-foreground">Section {cls.section}</p>
                       </TableCell>
                       <TableCell className="font-mono text-xs tabular-nums">
                         {minToLabel(exam.startMin)}–{minToLabel(exam.endMin)}
                       </TableCell>
                       <TableCell>{exam.hall ?? "TBA"}</TableCell>
-                      <TableCell className="space-x-1 pr-5">
+                      <TableCell className="min-w-[260px] space-y-1 pr-5">
                         {flags.length === 0 ? (
                           <span className="text-xs text-muted-foreground">—</span>
                         ) : (
-                          flags.map((k, i) => <ClashBadge key={i} kind={k} />)
+                          flags.map((f, i) => (
+                            <div key={i} className="space-y-0.5">
+                              <ClashBadge kind={f.kind} />
+                              <p className="max-w-[300px] whitespace-normal break-words text-[11px] leading-snug text-muted-foreground">
+                                {f.detail}
+                              </p>
+                            </div>
+                          ))
                         )}
                       </TableCell>
                     </TableRow>

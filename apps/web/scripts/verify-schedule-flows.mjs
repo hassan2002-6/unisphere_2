@@ -270,7 +270,15 @@ async function main() {
     const iso = newDate.toISOString().slice(0, 10);
     const examCoord = await launch("exam-coord", 9935);
     try {
-      await signIn(examCoord, "coordinator@shu.edu.pk");
+      // A rate-limited sign-in here used to look like "the exam desk is empty",
+      // so it is asserted and retried explicitly.
+      let examSignIn = await signIn(examCoord, "coordinator@shu.edu.pk");
+      for (let attempt = 0; attempt < 2 && !examSignIn; attempt++) {
+        await sleep(3000);
+        examSignIn = await signIn(examCoord, "coordinator@shu.edu.pk");
+      }
+      check("the exam-desk coordinator session is established", examSignIn, await examCoord.js("location.pathname"));
+      if (!examSignIn) return finish();
       await examCoord.send("Page.navigate", { url: `${BASE}/coordinator/exams` });
       for (let i = 0; i < 120; i++) {
         await sleep(300);

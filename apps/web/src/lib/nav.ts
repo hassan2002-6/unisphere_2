@@ -54,6 +54,7 @@ export const NAV_BY_ROLE: Record<Role, NavSection[]> = {
     {
       title: "Academics",
       items: [
+        { label: "Course Enrollment", href: "/enrollment", icon: ClipboardList },
         { label: "Timetable", href: "/timetable", icon: CalendarDays },
         { label: "Exams", href: "/exams", icon: CalendarClock },
         { label: "Attendance", href: "/attendance", icon: CalendarCheck },
@@ -147,6 +148,7 @@ export const NAV_BY_ROLE: Record<Role, NavSection[]> = {
       title: "Coordination",
       items: [
         { label: "Student Issues", href: "/coordinator/issues", icon: LifeBuoy },
+        { label: "Enrollment Queue", href: "/coordinator/enrollment", icon: ClipboardList },
         { label: "Approvals", href: "/coordinator/approvals", icon: ClipboardCheck },
         { label: "Complaints", href: "/coordinator/complaints", icon: MessageSquareWarning },
         { label: "Students", href: "/coordinator/students", icon: UserSearch },

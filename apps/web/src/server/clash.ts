@@ -18,6 +18,8 @@ export type SlotLike = {
   courseCode?: string;
   section?: string;
   semester?: string;
+  /** "Section A" exists in every department, so cohort checks compare this too. */
+  department?: string | null;
 };
 
 export type ExamLike = {
@@ -32,6 +34,17 @@ export type ExamLike = {
   /** Section/cohort of the class (if linked). */
   section?: string | null;
   facultyId?: string | null;
+  /**
+   * Academic term of the class this exam belongs to (e.g. "Fall 2026").
+   * Two records only clash if they are in the same term — otherwise a December
+   * exam is compared with a class that is not running, which is a false positive.
+   */
+  term?: string | null;
+  /** The class's real course code/title, so labels never show a stale exam title. */
+  courseCode?: string | null;
+  className?: string | null;
+  /** Department of the class — "Section A" exists in several departments. */
+  department?: string | null;
 };
 
 export type ClashKind =
@@ -60,6 +73,11 @@ export function overlaps(aStart: number, aEnd: number, bStart: number, bEnd: num
 
 const dayIndex: Record<Day, number> = { MON: 0, TUE: 1, WED: 2, THU: 3, FRI: 4, SAT: 5 };
 
+/** 540 → "09:00" — used in clash explanations so a student can act on them. */
+export function minLabel(min: number): string {
+  return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+}
+
 export function isoDay(dateIso: string): string {
   return dateIso.slice(0, 10);
 }
@@ -76,6 +94,11 @@ function slotLabel(s: SlotLike): string {
 }
 
 function examLabel(e: ExamLike): string {
+  // Prefer the linked class's real identity: five seeded exam rows carried stale
+  // titles ("OS — Final" on the Operating Systems class), which made the clash
+  // list unreadable and looked like invented data.
+  if (e.courseCode && e.className) return `${e.courseCode} ${e.className} exam`;
+  if (e.courseCode) return `${e.courseCode} exam`;
   return `${e.courseTitle} exam`;
 }
 
@@ -128,7 +151,15 @@ export function detectSlotClashes(slots: SlotLike[]): Clash[] {
           detail: `Faculty teaching two classes at once`,
         });
       }
-      if (a.section && b.section && a.section === b.section && a.semester === b.semester) {
+      // Same section label AND same department AND same term: section "A" in
+      // Software Engineering is not the same cohort as section "A" in CS.
+      if (
+        a.section &&
+        b.section &&
+        a.section === b.section &&
+        a.semester === b.semester &&
+        (a.department ?? "").toLowerCase() === (b.department ?? "").toLowerCase()
+      ) {
         clashes.push({
           kind: "cohort",
           a: { id: a.id, label: slotLabel(a) },
@@ -172,7 +203,12 @@ export function detectExamClashes(exams: ExamLike[], slots: SlotLike[]): Clash[]
           detail: `Hall ${a.hall} double-booked`,
         });
       }
-      if (a.section && b.section && a.section === b.section) {
+      if (
+        a.section &&
+        b.section &&
+        a.section === b.section &&
+        (a.department ?? "").toLowerCase() === (b.department ?? "").toLowerCase()
+      ) {
         clashes.push({
           kind: "exam-cohort",
           a: { id: a.id, label: examLabel(a) },
@@ -193,6 +229,12 @@ export function detectExamClashes(exams: ExamLike[], slots: SlotLike[]): Clash[]
       if (slot.day !== examDay) continue;
       if (!overlaps(exam.startMin, exam.endMin, slot.startMin, slot.endMin)) continue;
       if (exam.section && slot.section && exam.section !== slot.section) continue;
+      // Different department = different cohort even with the same "Section A".
+      if (exam.department && slot.department && exam.department.toLowerCase() !== slot.department.toLowerCase()) continue;
+      // Only classes running in the exam's own term can collide with it. Without
+      // this, a December exam was reported against any class taught on that
+      // weekday, regardless of semester — the false positives the student saw.
+      if (exam.term && slot.semester && exam.term.trim().toLowerCase() !== slot.semester.trim().toLowerCase()) continue;
       clashes.push({
         kind: "exam-vs-class",
         a: { id: exam.id, label: examLabel(exam) },
@@ -201,7 +243,10 @@ export function detectExamClashes(exams: ExamLike[], slots: SlotLike[]): Clash[]
         day: examDay,
         startMin: Math.max(exam.startMin, slot.startMin),
         endMin: Math.min(exam.endMin, slot.endMin),
-        detail: `${examLabel(exam)} overlaps scheduled class ${slotLabel(slot)}`,
+        detail:
+          `${examLabel(exam)} on ${isoDay(exam.date)} ${minLabel(exam.startMin)}–${minLabel(exam.endMin)}` +
+          ` overlaps the scheduled class ${slotLabel(slot)} (${slot.day} ${minLabel(slot.startMin)}–${minLabel(slot.endMin)}` +
+          `${slot.room ? `, ${slot.room}` : ""})`,
       });
     }
   }
