@@ -156,7 +156,13 @@ async function main() {
   console.log("\n1. Coordinator edits the timetable slot through the UI");
   const coord = await launch("coord", 9931);
   try {
-    check("coordinator signs in", await signIn(coord, "coordinator@shu.edu.pk"));
+    if (!(await signIn(coord, "coordinator@shu.edu.pk"))) {
+      // Report the failure instead of continuing into a page that cannot exist.
+      check("the timetable manager renders the section's slots", false, "not reached — sign-in failed");
+      check("the slot's own editor is present", false, "not reached — sign-in failed");
+      return finish();
+    }
+    check("coordinator signs in", true);
     await coord.send("Page.navigate", { url: `${BASE}/coordinator/timetable` });
     for (let i = 0; i < 140; i++) {
       await sleep(300);
