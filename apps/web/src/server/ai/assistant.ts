@@ -3,6 +3,7 @@ import type { User } from "@unisphere/db";
 import { privacyRequest } from "./guard";
 import { callLLM, type ChatMsg } from "./provider";
 import { buildSystemPrompt, retrieveKnowledge, retrievePersonalContext, type Source } from "./retrieval";
+import { answerFromRecords } from "./records";
 
 /**
  * Assistant orchestrator (plan M5): retrieve → prompt → persist.
@@ -80,6 +81,38 @@ export async function ask(user: User, sessionId: string, question: string): Prom
       fallback: true,
       provider: "policy-guard",
       model: "privacy-guard",
+      sessionId,
+    };
+  }
+
+  /**
+   * Personal questions ("when is my next exam?") are answered from the same
+   * records the /exams and /timetable pages render — never from documents, and
+   * never through the model, so a date or hall cannot be invented. Scope comes
+   * from the authenticated user; the question contributes only intent.
+   */
+  const records = await answerFromRecords(user, q);
+  if (records) {
+    const sourcePayload = [{ title: "Your UniSphere records", source: "database", snippet: records.detail }];
+    await prisma.$transaction(async (tx) => {
+      await tx.chatMessage.create({ data: { sessionId, role: "user", content: q } });
+      await tx.chatMessage.create({
+        data: { sessionId, role: "assistant", content: records.answer, sources: sourcePayload },
+      });
+      const count = await tx.chatMessage.count({ where: { sessionId } });
+      if (count <= 2) {
+        await tx.chatSession.update({
+          where: { id: sessionId },
+          data: { title: q.length > 60 ? `${q.slice(0, 57)}…` : q },
+        });
+      }
+    });
+    return {
+      answer: records.answer,
+      sources: sourcePayload,
+      fallback: false,
+      provider: "unisphere-records",
+      model: "database",
       sessionId,
     };
   }

@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/db";
 import type { User } from "@unisphere/db";
+import { departmentWhere } from "@/lib/department-match";
+import { formatExamDate, upcomingExams } from "./records";
 
 /**
  * Retrieval (plan M5): university knowledge corpus via Postgres FTS, plus a
@@ -82,9 +84,11 @@ export async function retrievePersonalContext(user: User): Promise<string[]> {
 
     if (user.role === "STUDENT") {
       const profile = await prisma.studentProfile.findUnique({ where: { userId: user.id } });
-      const where: { section?: string; department?: string } = {};
+      const where: { section?: string; department?: { in: string[] } } = {};
       if (profile?.section) where.section = profile.section;
-      if (user.department) where.department = user.department;
+      // Department is stored as a code ("CS") in course rows and a full name in
+      // student rows — match by alias, exactly like the timetable/exam pages.
+      if (user.department) Object.assign(where, departmentWhere(user.department));
       const classes = await prisma.courseClass.findMany({
         where,
         include: { slots: { orderBy: [{ day: "asc" }, { startMin: "asc" }] } },
@@ -142,6 +146,21 @@ export async function retrievePersonalContext(user: User): Promise<string[]> {
         select: { projectName: true, status: true },
       }),
     ]);
+
+    // Examination rows used to be absent from the prompt entirely, which is why
+    // "when is my next exam?" was answered from documents instead of records.
+    try {
+      const exams = await upcomingExams(user);
+      exams.slice(0, 3).forEach((exam) => {
+        const time = `${String(Math.floor(exam.startMin / 60)).padStart(2, "0")}:${String(exam.startMin % 60).padStart(2, "0")}`;
+        lines.push(
+          `Upcoming exam: ${exam.courseCode} ${exam.courseTitle} (Section ${exam.section}) on ${formatExamDate(exam.date)} at ${time} in ${exam.hall}.`,
+        );
+      });
+      if (exams.length === 0) lines.push("No upcoming examination record is scheduled for this user's section.");
+    } catch {
+      /* exam context is best-effort, like everything else here */
+    }
 
     if (openForms > 0) lines.push(`${openForms} of your form submissions are still open.`);
     for (const a of allocations) {
