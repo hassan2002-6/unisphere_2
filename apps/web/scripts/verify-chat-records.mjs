@@ -165,11 +165,23 @@ async function main() {
   try {
     await b.send("Page.navigate", { url: `${BASE}/sign-in` });
     await waitFor(b, "!!document.querySelector('#identifier')");
+    // Inputs are server-rendered; wait for Clerk's client before clicking, or the
+    // click lands pre-hydration and is silently swallowed.
+    for (let i = 0; i < 120; i++) {
+      if (await b.js("Boolean(window.Clerk && (window.Clerk.loaded || window.Clerk.client))")) break;
+      await sleep(250);
+    }
+    await sleep(600);
     await b.type("#identifier", "student@shu.edu.pk");
     await b.type("#password", PASSWORD);
-    await b.js(`(() => { [...document.querySelectorAll('button')].find((x) => /sign in/i.test(x.textContent))?.click(); return true; })()`);
-    const signedIn = await waitFor(b, "location.pathname === '/dashboard'");
-    check("student signs in", signedIn, await b.js("location.pathname"));
+    await sleep(600);
+    let signedIn = await waitFor(b, "location.pathname === '/dashboard'", 4);
+    for (let attempt = 0; attempt < 3 && !signedIn; attempt++) {
+      await b.js(`(() => { const btn = [...document.querySelectorAll('button')].find((x) => /^sign in$/i.test(x.textContent.trim())); btn?.click(); return true; })()`);
+      signedIn = await waitFor(b, "location.pathname === '/dashboard'", 120);
+    }
+    const signInOk = await waitFor(b, "location.pathname === '/dashboard'");
+    check("student signs in", signedIn || signInOk, await b.js("location.pathname"));
 
     await b.send("Page.navigate", { url: `${BASE}/chat` });
     await waitFor(b, "!!document.querySelector('textarea[name=\"question\"]')");

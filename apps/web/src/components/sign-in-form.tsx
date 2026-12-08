@@ -127,7 +127,13 @@ export function SignInForm() {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!signIn) return;
+    // Before Clerk has initialised, `signIn` is null. Silently returning left the
+    // button looking dead on a slow first load (no spinner, no message), so say
+    // what is happening instead.
+    if (!signIn) {
+      setError("Still connecting to the sign-in service — give it a second, then press Sign In again.");
+      return;
+    }
     setPending(true);
     setError(null);
     try {
@@ -194,7 +200,10 @@ export function SignInForm() {
   }
 
   async function onGoogle() {
-    if (!signIn) return;
+    if (!signIn) {
+      setError("Still connecting to the sign-in service — give it a second, then press Sign In again.");
+      return;
+    }
     setError(null);
     const res = await signIn.sso({
       strategy: "oauth_google",
