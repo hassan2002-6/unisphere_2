@@ -28,6 +28,8 @@ const PASSWORD = process.env.DEMO_PASSWORD || "UniSphere#Demo2026";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
+/** Set as soon as the demo slot is known, so an abort can still restore it. */
+let demoSlot = null;
 function check(name, ok, detail = "") {
   results.push({ name, ok: Boolean(ok) });
   console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
@@ -124,6 +126,7 @@ async function main() {
   if (!slot) return finish();
 
   const original = { day: slot.day, startMin: slot.startMin, endMin: slot.endMin };
+  demoSlot = { id: slot.id, ...original };
   const duration = original.endMin - original.startMin;
 
   // A genuinely free window: no other section, no clash for this faculty or room.
@@ -267,15 +270,25 @@ async function main() {
         await sleep(300);
         if (await examCoord.js(`!!document.querySelector('#ex-class')`)) break;
       }
-      await sleep(1000);
-      const desk = await examCoord.js("document.body.innerText");
+      // Wait for the row itself, not the create-form's dropdown: on a cold
+      // serverless render the shell and the select arrive before the rows, and
+      // reading `#ex-class` alone made this check flaky against production.
+      let desk = "";
+      let rowForm = -1;
+      for (let i = 0; i < 200; i++) {
+        await sleep(300);
+        rowForm = await examCoord.js(`(() => [...document.querySelectorAll('form')].findIndex((f) => {
+          const hiddenClass = f.querySelector('input[type="hidden"][name="classId"]')?.value;
+          const dateInput = f.querySelector('input[name="date"]');
+          return hiddenClass === ${JSON.stringify(cls.id)} && !!dateInput;
+        }))()`);
+        if (rowForm >= 0) {
+          desk = await examCoord.js("document.body.innerText");
+          break;
+        }
+      }
+      if (!desk) desk = await examCoord.js("document.body.innerText");
       check("the exam desk renders the schedule", desk.includes(cls.title) || desk.includes(cls.courseCode), cls.title);
-
-      const rowForm = await examCoord.js(`(() => [...document.querySelectorAll('form')].findIndex((f) => {
-        const hiddenClass = f.querySelector('input[type="hidden"][name="classId"]')?.value;
-        const dateInput = f.querySelector('input[name="date"]');
-        return hiddenClass === ${JSON.stringify(cls.id)} && !!dateInput;
-      }))()`);
       check("the exam row has an editable form", rowForm >= 0, `form #${rowForm}`);
       if (rowForm < 0) return finish();
 
@@ -353,11 +366,20 @@ async function main() {
     "the seeded timetable slot was restored",
     restoredSlot.day === original.day && restoredSlot.startMin === original.startMin && restoredSlot.endMin === original.endMin,
   );
+  demoSlot = null;
 
   return finish();
 }
 
 async function finish() {
+  // Safety net: if a step aborted before its own restore, put the demo slot back
+  // so a failed run never leaves the exhibition data altered.
+  if (demoSlot?.id) {
+    await prisma.timetableSlot
+      .update({ where: { id: demoSlot.id }, data: { day: demoSlot.day, startMin: demoSlot.startMin, endMin: demoSlot.endMin } })
+      .catch(() => {});
+    console.log("\n(demo timetable slot restored after an aborted run)");
+  }
   const passed = results.filter((r) => r.ok).length;
   const failed = results.length - passed;
   console.log(`\n${passed} passed, ${failed} failed`);
