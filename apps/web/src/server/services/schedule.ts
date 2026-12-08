@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import type { User } from "@unisphere/db";
+import { departmentWhere } from "@/lib/department-match";
 import {
   detectAllClashes,
   type Clash,
@@ -18,9 +19,16 @@ export type ClassWithSchedule = Awaited<ReturnType<typeof getClassesFor>>[number
 const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"] as const;
 
 function studentScopeWhere(user: User, profileSection: string | null) {
-  const where: { section?: string; department?: string } = {};
+  /**
+   * A student sees the sections of their own section label and their own
+   * department. Section labels ("A") are stored consistently, but department is
+   * stored as a code in some rows ("CS") and a full name in others
+   * ("Computer Science"), so it is matched by alias — comparing raw strings left
+   * every timetable and exam page empty.
+   */
+  const where: { section?: string; department?: { in: string[] } } = {};
   if (profileSection) where.section = profileSection;
-  if (user.department) where.department = user.department;
+  if (user.department) Object.assign(where, departmentWhere(user.department));
   return where;
 }
 

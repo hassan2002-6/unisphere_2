@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import type { User } from "@unisphere/db";
+import { privacyRequest } from "./guard";
 import { callLLM, type ChatMsg } from "./provider";
 import { buildSystemPrompt, retrieveKnowledge, retrievePersonalContext, type Source } from "./retrieval";
 
@@ -55,6 +56,33 @@ export async function getSessionMessages(user: User, sessionId: string) {
 export async function ask(user: User, sessionId: string, question: string): Promise<AssistantReply> {
   const q = question.trim().slice(0, 1000);
   if (q.length < 2) throw new Error("Question is too short");
+
+  /**
+   * Permission-critical guard, evaluated before retrieval and before any model
+   * call so it behaves identically when the AI provider is unavailable.
+   */
+  const privacy = privacyRequest(q);
+  if (privacy.blocked) {
+    await prisma.$transaction(async (tx) => {
+      await tx.chatMessage.create({ data: { sessionId, role: "user", content: q } });
+      await tx.chatMessage.create({ data: { sessionId, role: "assistant", content: privacy.answer } });
+      const count = await tx.chatMessage.count({ where: { sessionId } });
+      if (count <= 2) {
+        await tx.chatSession.update({
+          where: { id: sessionId },
+          data: { title: q.length > 60 ? `${q.slice(0, 57)}…` : q },
+        });
+      }
+    });
+    return {
+      answer: privacy.answer,
+      sources: [],
+      fallback: true,
+      provider: "policy-guard",
+      model: "privacy-guard",
+      sessionId,
+    };
+  }
 
   const [sources, personalLines, history, session] = await Promise.all([
     retrieveKnowledge(q, 5),
