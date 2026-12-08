@@ -154,6 +154,20 @@ export async function setClerkBypassClientTrust(clerkId: string): Promise<void> 
 }
 
 /**
+ * Mirror the UniSphere role into Clerk `publicMetadata`.
+ *
+ * Convenience only: Clerk's dashboard then shows who is who. The database stays
+ * authoritative — `src/` never reads this, so a tampered Clerk metadata value
+ * cannot grant a permission (see docs/PERMISSIONS.md and tests/security.test.ts).
+ */
+export async function setClerkPublicMetadata(clerkId: string, metadata: Record<string, unknown>): Promise<void> {
+  await clerk(`/users/${clerkId}/metadata`, {
+    method: "PATCH",
+    body: JSON.stringify({ public_metadata: metadata }),
+  });
+}
+
+/**
  * Single-use sign-in ticket for admin-assisted account recovery (§5 "reset or
  * initiate password recovery"). Minted server-side, handed to the admin once,
  * consumable only by the target account, expires quickly.

@@ -272,8 +272,15 @@ async function main() {
     try {
       check("the demo student signs in", await signInWithPassword(stu, "student@shu.edu.pk", DEMO_PASSWORD));
       await goto(stu, "/issues");
-      const listBody = await waitForText(stu, "ISS-");
-      check("the student's seeded issues are listed", (listBody.match(/ISS-\d{4}-\d{4}/g) ?? []).length >= 2);
+      const listBody = await waitForText(stu, "Raise an issue");
+      // The database may hold zero issues (a freshly cleaned demo), so the check is
+      // that the page renders its real empty state or a real list — never that
+      // seeded rows exist.
+      check(
+        "the issues page renders its list or empty state",
+        /ISS-\d{4}-\d{4}/.test(listBody) || /no issues|nothing (raised|submitted)|raise your first/i.test(listBody),
+        /ISS-\d{4}-\d{4}/.test(listBody) ? "existing issues listed" : "empty state",
+      );
 
       await goto(stu, "/issues/new");
       await waitForText(stu, "Raise an issue");
