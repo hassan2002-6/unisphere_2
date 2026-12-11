@@ -1,10 +1,11 @@
 import Link from "next/link";
-import { CircleAlert, CircleCheck, ClipboardCheck, IdCard, Settings2 } from "lucide-react";
+import { CircleAlert, CircleCheck, ClipboardCheck, IdCard, Settings2, Trash2 } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { can } from "@/lib/rbac";
 import { listAdmitCardBoard, missingPrerequisites } from "@/server/services/admit-cards";
 import { listAllTemplates } from "@/server/services/forms-admin";
 import { PageHeader } from "@/components/page-header";
+import { ConfirmAction } from "@/components/confirm-action";
 import { SubmitButton } from "@/components/submit-button";
 import { EmptyState } from "@/components/empty-state";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -13,7 +14,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { setAdmitCardRuleAction } from "./actions";
+import { setAdmitCardRuleAction, clearAdmitCardPrerequisiteAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
@@ -167,6 +168,26 @@ export default async function AdminAdmitCardsPage({
             </CardDescription>
           </CardHeader>
           <CardContent>
+            {rule.requiredFormKey ? (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-3 py-2">
+                <p className="text-xs text-muted-foreground">
+                  Required form: <span className="font-medium text-foreground">{rule.requiredFormKey}</span>
+                </p>
+                <ConfirmAction
+                  action={clearAdmitCardPrerequisiteAction}
+                  title="Remove the required-form prerequisite?"
+                  description="Students will no longer need an approved submission of this form for an admit card. Other rule options stay unchanged."
+                  confirmLabel="Remove prerequisite"
+                  variant="destructive"
+                  trigger={
+                    <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive">
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Remove prerequisite
+                    </Button>
+                  }
+                />
+              </div>
+            ) : null}
             <form action={setAdmitCardRuleAction} className="grid gap-3">
               <div className="grid gap-1.5">
                 <Label className="text-xs" htmlFor="admit-exam-label">

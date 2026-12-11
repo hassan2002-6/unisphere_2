@@ -4,6 +4,10 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { reportClash } from "@/server/services/clash-reports";
+import {
+  getStudentClashSuggestions,
+  type StudentClashSuggestions,
+} from "@/server/services/ai-clash-resolver";
 import type { ClashReportKind } from "@unisphere/db";
 
 /** Student files a timetable / exam clash report (spec §12, §13). */
@@ -26,4 +30,11 @@ export async function reportClashAction(formData: FormData) {
 
   revalidatePath("/clashes");
   redirect("/clashes?reported=1");
+}
+
+/** Student-scoped AI advisor: own enrollments only, read-only. */
+export async function getStudentClashSuggestionsAction(): Promise<StudentClashSuggestions> {
+  const user = await requireUser();
+  if (user.role !== "STUDENT") redirect("/dashboard?denied=1");
+  return getStudentClashSuggestions(user);
 }

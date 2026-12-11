@@ -41,6 +41,22 @@ Provenance and handling, so nothing is misrepresented:
   the file is missing entirely, the sign-in panel falls back to its crimson
   gradient and never shows a broken-image icon.
 
+## CS department sign-in photograph
+
+`cs-faculty.jpg` (1500×1500) is the Computer Science programme visual published
+by the university on its official Faculty of Information Technology page —
+`https://shu.edu.pk/wp-content/uploads/2024/12/BS-CS.jpg`, fetched 2026-12-12.
+It shows a student coding on a laptop surrounded by monitors in a darkened lab,
+with no university logo, faculty portrait or readable programme text in the
+frame. It is used as the CS department visual on the sign-in and activation
+panels (behind the crimson gradient) and is presented as programme photography,
+not as an official campaign image.
+
+If an authorized replacement is preferred, overwrite this file (any portrait-ish
+JPG works — the panel crops with `background-size: cover`); if the file is
+missing entirely, the panels fall back to their crimson gradient and never show
+a broken-image icon.
+
 ## Favicon
 
 The browser icon (`apps/web/src/app/favicon.ico`) is the UniSphere product

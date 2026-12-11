@@ -4,15 +4,16 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSignIn } from "@clerk/nextjs";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
-import { resolveLoginIdentifierAction, signInHintAction } from "@/app/sign-in/actions";
+import { resolveLoginIdentifierAction } from "@/app/sign-in/actions";
+import { QrSignIn } from "@/components/qr-sign-in";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 /**
- * One sign-in for every role (spec §4). Accepts a University ID (S22CSC003,
- * FAC001, COORD001, FYP001, ADMIN001) or an email address, shows/hides the
- * password, supports Forgot-password (Clerk email code), optional Google SSO
- * and single-use recovery tickets minted by an administrator.
+ * One sign-in for every role (spec §4). Accepts a Student / University ID
+ * (S22CSC003, FAC001, COORD001, FYP001, ADMIN001), shows/hides the password,
+ * supports Forgot-password (Clerk email code) and single-use recovery tickets
+ * minted by an administrator.
  *
  * Built on Clerk's custom-flow sign-in API: every call returns { error }, and
  * a completed attempt is turned into a session with signIn.finalize().
@@ -32,11 +33,11 @@ function textOf(error: unknown): string {
 function describeError(error: unknown): string {
   const code = codeOf(error);
   if (code.includes("identifier_not_found"))
-    return "We couldn't find that University ID or email address. Check the ID with the coordination office.";
+    return "We couldn't find that Student / University ID. Check it with the coordination office.";
   if (code.includes("password_incorrect"))
     return "That password is incorrect. Use “Forgot password” if you need it reset.";
   if (code.includes("strategy_for_user_invalid") || code.includes("no_password"))
-    return "This account has no password — if it was created with Google, use “Continue with Google” below. Otherwise ask the coordination office for an invitation.";
+    return "This account has no password set. Contact the University Administration to have it reset.";
   if (code.includes("too_many_requests")) return "Too many attempts — wait a minute and try again.";
   if (code.includes("banned")) return "This account is deactivated. Contact the coordination office.";
   return textOf(error);
@@ -119,10 +120,10 @@ export function SignInForm() {
     return true;
   }
 
-  async function resolveIdentifier(value: string): Promise<string | null> {
-    if (value.includes("@")) return value;
-    const match = await resolveLoginIdentifierAction(value);
-    return match?.email ?? null;
+  async function resolveIdentifier(value: string): Promise<{ email: string } | { error: string }> {
+    const match = await resolveLoginIdentifierAction(value.trim());
+    if (!match.ok) return { error: match.error };
+    return { email: match.email };
   }
 
   async function onSubmit(e: React.FormEvent) {
@@ -137,25 +138,14 @@ export function SignInForm() {
     setPending(true);
     setError(null);
     try {
-      const loginId = await resolveIdentifier(identifier.trim());
-      if (!loginId) {
-        setError("We couldn't find that University ID. Example format: S22CSC001, FAC001, COORD001.");
+      const resolved = await resolveIdentifier(identifier.trim());
+      if ("error" in resolved) {
+        setError(resolved.error);
         return;
       }
-      const res = await signIn.password({ identifier: loginId, password });
+      const res = await signIn.password({ identifier: resolved.email, password });
       if (res.error) {
-        let message = describeError(res.error);
-        try {
-          // Google-created accounts have no password at all: point the holder
-          // at the button that actually works instead of a generic error.
-          const hint = await signInHintAction(loginId);
-          if (hint === "google") {
-            message = "This account signs in with Google — use “Continue with Google” below instead of a password.";
-          }
-        } catch {
-          // keep the generic message
-        }
-        setError(message);
+        setError(describeError(res.error));
         return;
       }
       if (signIn.status === "complete") {
@@ -199,24 +189,6 @@ export function SignInForm() {
     }
   }
 
-  async function onGoogle() {
-    if (!signIn) {
-      setError("Still connecting to the sign-in service — give it a second, then press Sign In again.");
-      return;
-    }
-    setError(null);
-    const res = await signIn.sso({
-      strategy: "oauth_google",
-      redirectUrl: "/dashboard",
-      redirectCallbackUrl: "/sso-callback",
-    });
-    if (res.error) {
-      setError(
-        "Google sign-in isn't enabled on this Clerk instance yet. An administrator can enable it under SSO connections in the Clerk dashboard.",
-      );
-    }
-  }
-
   const busy = pending || fetchStatus === "fetching";
 
   if (ticketPending) {
@@ -232,7 +204,7 @@ export function SignInForm() {
     <div>
       <div className="mb-5">
         <h2 className="text-lg font-semibold">Welcome back</h2>
-        <p className="mt-1 text-[13px] text-muted-foreground">Sign in with your University ID or @shu.edu.pk email.</p>
+        <p className="mt-1 text-[13px] text-muted-foreground">Sign in with your Student / University ID.</p>
       </div>
 
       {error && (
@@ -281,7 +253,7 @@ export function SignInForm() {
           <form onSubmit={onSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <label htmlFor="identifier" className="text-[13px] font-medium text-[#444444]">
-                University ID or email
+                Student / University ID
               </label>
               <Input
                 id="identifier"
@@ -289,7 +261,7 @@ export function SignInForm() {
                 autoComplete="username"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="S22CSC001 — or you@shu.edu.pk"
+                placeholder="e.g. S22CSC001"
                 required
               />
             </div>
@@ -332,30 +304,9 @@ export function SignInForm() {
             </Button>
           </form>
 
-          <div className="my-5 flex items-center gap-3">
-            <span className="h-px flex-1 bg-border" />
-            <span className="text-[11px] tracking-wide text-muted-foreground uppercase">or continue with</span>
-            <span className="h-px flex-1 bg-border" />
+          <div className="mt-4 border-t border-border pt-4">
+            <QrSignIn />
           </div>
-
-          <Button type="button" variant="outline" className="w-full" onClick={onGoogle} disabled={busy}>
-            <svg viewBox="0 0 24 24" className="mr-2 h-4 w-4" aria-hidden="true">
-              <path
-                fill="#4285F4"
-                d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8Z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 24c3.2 0 5.9-1.1 7.9-2.9l-3.9-3c-1.1.7-2.4 1.2-4 1.2a7 7 0 0 1-6.6-4.8H1.4v3.1A12 12 0 0 0 12 24Z"
-              />
-              <path fill="#FBBC05" d="M5.4 14.5a7.2 7.2 0 0 1 0-4.6V6.8H1.4a12 12 0 0 0 0 10.8l4-3.1Z" />
-              <path
-                fill="#EA4335"
-                d="M12 4.8c1.8 0 3.4.6 4.6 1.8l3.5-3.5A12 12 0 0 0 1.4 6.8l4 3.1A7 7 0 0 1 12 4.8Z"
-              />
-            </svg>
-            Sign in with Google
-          </Button>
         </>
       )}
 

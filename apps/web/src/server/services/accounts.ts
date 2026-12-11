@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { prisma } from "@/lib/db";
 import type { Role, User } from "@unisphere/db";
 import { can } from "@/lib/rbac";
@@ -10,11 +11,13 @@ import {
   createClerkSignInToken,
   createClerkUser,
   findClerkUserByEmail,
-  findPendingInvitation,
   getClerkAuthSummary,
-  inviteClerkUser,
   setClerkBanned,
+  setClerkBypassClientTrust,
+  setClerkPassword,
 } from "@/server/clerk-admin";
+import { sendWelcomeEmail } from "@/server/mailer";
+import { buildQrCard } from "@/server/qr-auth";
 
 /**
  * Account lifecycle service (spec §4 institutional IDs, §5 user management).
@@ -71,24 +74,43 @@ export async function nextInstitutionalId(role: Role, program = "BSCS", batch = 
 }
 
 /**
- * Login screen support (§4): resolve a University ID (or email) to the linked
- * account email so Clerk can authenticate it. Inactive accounts never resolve.
+ * Login screen support (§4): resolve a Student / University ID (or, as a quiet
+ * staff fallback, an email) to the linked account email so Clerk can
+ * authenticate it. Inactive accounts never resolve.
+ *
+ * Students must use their assigned ID; `rejectStudentEmail` is set by the
+ * sign-in action so an email address produces a clear, user-facing message.
  */
 export async function resolveLoginIdentifier(
   identifier: string,
+  opts: { rejectStudentEmail?: boolean } = {},
 ): Promise<{ email: string; name: string } | null> {
   const value = identifier.trim();
   if (!value) return null;
-  const byEmail = value.includes("@");
+
+  if (value.includes("@")) {
+    const user = await prisma.user.findFirst({
+      where: { email: { equals: value.toLowerCase(), mode: "insensitive" } },
+      select: { email: true, name: true, role: true, isActive: true },
+    });
+    if (!user || !user.isActive) return null;
+    if (opts.rejectStudentEmail && user.role === "STUDENT") {
+      throw new ServiceError(
+        "validation_error",
+        "Students must sign in using their assigned Student ID (e.g. S22CSC001), not an email address.",
+        422,
+      );
+    }
+    return { email: user.email, name: user.name };
+  }
+
   const user = await prisma.user.findFirst({
-    where: byEmail
-      ? { email: value.toLowerCase() }
-      : {
-          OR: [
-            { registrationNo: { equals: value, mode: "insensitive" } },
-            { employeeId: { equals: value, mode: "insensitive" } },
-          ],
-        },
+    where: {
+      OR: [
+        { registrationNo: { equals: value, mode: "insensitive" } },
+        { employeeId: { equals: value, mode: "insensitive" } },
+      ],
+    },
     select: { email: true, name: true, isActive: true },
   });
   if (!user || !user.isActive) return null;
@@ -128,11 +150,18 @@ export type CreateAccountInput = {
   batch?: string;
   semester?: number;
   section?: string;
-  /** Faculty */
+  /** Student contact (StudentProfile) */
+  phone?: string;
+  personalEmail?: string;
+  address?: string;
+  /** Staff profile (FacultyProfile) — also used by coordinator/FYP head/admin */
   designation?: string;
   office?: string;
+  officeHours?: string;
   /** Test/automation: create the DB row without contacting Clerk. */
   skipInvitation?: boolean;
+  /** Optional initial password; a strong one is generated when omitted. */
+  initialPassword?: string;
 };
 
 function requireUsersManage(actor: User) {
@@ -141,36 +170,174 @@ function requireUsersManage(actor: User) {
   }
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/**
+ * Admins may create any role; coordinators may provision STUDENT accounts only.
+ * Re-checked in the service so a forged form cannot escalate a role.
+ */
+function requireAccountCreator(actor: User, role: Role) {
+  if (can(actor.role, "users.manage")) return;
+  if (can(actor.role, "students.provision")) {
+    if (role !== "STUDENT") {
+      throw new ServiceError("forbidden", "Coordinators can only create student accounts", 403);
+    }
+    return;
+  }
+  throw new ServiceError("forbidden", "Only administrators can manage accounts", 403);
+}
+
+const PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+
+/** `SHU@` + 12 random alphanumerics (16 chars, Clerk's minimum is 15), with a letter and a digit. */
+export function generateInitialPassword(): string {
+  for (;;) {
+    let tail = "";
+    for (let i = 0; i < 12; i += 1) tail += PASSWORD_ALPHABET[randomInt(PASSWORD_ALPHABET.length)];
+    if (/[A-Za-z]/.test(tail) && /\d/.test(tail)) return `SHU@${tail}`;
+  }
+}
+
+export const SHU_DEPARTMENTS = [
+  "Computer Science",
+  "Software Engineering",
+  "Management Science",
+  "Doctor of Pharmacy",
+  "Examinations & Coordination",
+  "IT Services",
+] as const;
+
+/** Idempotently make sure the admin dropdown has the real SHU departments. */
+export async function ensureDepartments(): Promise<string[]> {
+  for (const name of SHU_DEPARTMENTS) {
+    await prisma.department.upsert({
+      where: { name },
+      update: {},
+      create: {
+        name,
+        programmes:
+          name === "Computer Science"
+            ? ["BSCS", "BSAI", "BSCY"]
+            : name === "Software Engineering"
+              ? ["BSSE"]
+              : name === "Management Science"
+                ? ["BBA"]
+                : name === "Doctor of Pharmacy"
+                  ? ["PharmD"]
+                  : [],
+      },
+    });
+  }
+  const rows = await prisma.department.findMany({
+    where: { isActive: true },
+    select: { name: true },
+    orderBy: { name: "asc" },
+  });
+  return rows.map((row) => row.name);
+}
+
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function validateCreateAccountInput(name: string, email: string): string | null {
+  if (name.trim().length < 3) return "Enter the full name";
+  if (!EMAIL_RE.test(email.trim().toLowerCase())) return "Enter a valid email address";
+  return null;
+}
+
+export type AccountProfilePayload = {
+  studentProfile?: {
+    create: {
+      program: string;
+      batch: string | null;
+      semester: number | null;
+      section: string | null;
+      phone: string | null;
+      personalEmail: string | null;
+      address: string | null;
+    };
+  };
+  facultyProfile?: {
+    create: {
+      designation: string | null;
+      office: string | null;
+      officeHours: string | null;
+      phone: string | null;
+      personalEmail: string | null;
+    };
+  };
+};
+
+/**
+ * Role-specific profile payload used by createAccount. Kept pure/exported so
+ * the five-role matrix is unit-tested without touching Clerk or Neon.
+ */
+export function buildAccountProfileData(input: CreateAccountInput): AccountProfilePayload {
+  if (input.role === "STUDENT") {
+    return {
+      studentProfile: {
+        create: {
+          program: input.program?.trim() || "BSCS",
+          batch: input.batch?.trim() || null,
+          semester: input.semester ?? null,
+          section: input.section?.trim() || null,
+          phone: input.phone?.trim() || null,
+          personalEmail: input.personalEmail?.trim() || null,
+          address: input.address?.trim() || null,
+        },
+      },
+    };
+  }
+
+  return {
+    facultyProfile: {
+      create: {
+        designation: input.designation?.trim() || null,
+        office: input.office?.trim() || null,
+        officeHours: input.officeHours?.trim() || null,
+        phone: input.phone?.trim() || null,
+        personalEmail: input.personalEmail?.trim() || null,
+      },
+    },
+  };
+}
+
+function isPasswordPolicyError(error: unknown): boolean {
+  return error instanceof ClerkAdminError && /password|pwned|breach|compromised|weak|leaked/i.test(error.message);
+}
 
 export type CreateAccountResult = {
   userId: string;
   institutionalId: string;
+  role: Role;
+  name: string;
   /** Clerk invitation (the e-mail path) — `sent` means Clerk accepted it as pending. */
   invitation: "sent" | "failed" | "skipped";
   invitationNote?: string;
   /** Our own single-use activation link — always offered, e-mail or no e-mail. */
   activationUrl?: string;
   activationNote?: string;
+  /** Present only when Clerk accepted the initial password. */
+  initialPassword?: string;
+  passwordWasSet: boolean;
+  loginUrl: string;
+  emailDelivery: { sent: boolean; reason?: string };
+  qrUrl: string;
+  qrDataUrl: string;
 };
 
 /**
- * Admin: create an account + DB row, then hand the holder a secure way to set
- * their own password.
+ * Create an account + DB row, then hand the holder a secure way to sign in.
  *
- * Order matters: the Clerk user is created FIRST (passwordless) so a single-use
- * activation ticket can be minted immediately. The Clerk invitation e-mail is
- * still attempted, but it is never the only path — on a development Clerk
- * instance that e-mail links to Clerk's hosted portal, and delivery can't be
- * confirmed from here. The admin sees the real invitation status, and can copy
- * our own activation link through a private channel.
+ * Admins may create any role; coordinators may create students only. Clerk gets
+ * the initial password directly (with one retry if its breach filter rejects
+ * it), so the student can sign in immediately. The portal mailer delivers the
+ * credentials when SMTP is configured; the activation link remains as a reset
+ * fallback. Clerk invitations are no longer called.
  */
 export async function createAccount(actor: User, input: CreateAccountInput): Promise<CreateAccountResult> {
-  requireUsersManage(actor);
+  requireAccountCreator(actor, input.role);
   const name = input.name.trim();
   const email = input.email.trim().toLowerCase();
-  if (name.length < 3) throw new ServiceError("validation_error", "Enter the full name", 422);
-  if (!EMAIL_RE.test(email)) throw new ServiceError("validation_error", "Enter a valid email address", 422);
+  const invalid = validateCreateAccountInput(name, email);
+  if (invalid) throw new ServiceError("validation_error", invalid, 422);
 
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) throw new ServiceError("duplicate", `${email} already has an account`, 409);
@@ -187,16 +354,42 @@ export async function createAccount(actor: User, input: CreateAccountInput): Pro
   if (clash) throw new ServiceError("duplicate", `University ID ${institutionalId} is already in use`, 409);
 
   const base = await appBaseUrl();
+  const loginUrl = `${base}/sign-in`;
 
-  // ── Clerk identity first (passwordless) so activation can be issued at once ──
+  // ── Initial credential + Clerk identity ─────────────────────────────────
+  let password = input.initialPassword?.trim() || generateInitialPassword();
   let clerkId: string | null = null;
   let activationUrl: string | undefined;
   let activationNote: string | undefined;
+  let passwordWasSet = false;
+
   if (clerkConfigured()) {
     try {
-      const clerkUser = (await findClerkUserByEmail(email)) ?? (await createClerkUser(email, name));
-      clerkId = clerkUser.id;
-      const token = await createClerkSignInToken(clerkUser.id, 24 * 3600);
+      const existingClerk = await findClerkUserByEmail(email);
+      if (existingClerk) {
+        clerkId = existingClerk.id;
+        try {
+          await setClerkPassword(existingClerk.id, password);
+        } catch (e) {
+          if (!isPasswordPolicyError(e)) throw e;
+          password = generateInitialPassword();
+          await setClerkPassword(existingClerk.id, password);
+        }
+      } else {
+        try {
+          clerkId = (await createClerkUser(email, name, password)).id;
+        } catch (e) {
+          if (!isPasswordPolicyError(e)) throw e;
+          password = generateInitialPassword();
+          clerkId = (await createClerkUser(email, name, password)).id;
+        }
+      }
+
+      const createdId = clerkId;
+      if (!createdId) throw new ClerkAdminError(0, "Clerk user was not created");
+      passwordWasSet = true;
+      await setClerkBypassClientTrust(createdId).catch(() => {});
+      const token = await createClerkSignInToken(createdId, 24 * 3600);
       activationUrl = `${base}${activationPath(token)}`;
     } catch (e) {
       activationNote = e instanceof ClerkAdminError ? `Clerk: ${e.message}` : "Clerk user could not be created";
@@ -214,51 +407,34 @@ export async function createAccount(actor: User, input: CreateAccountInput): Pro
       department: input.department?.trim() || null,
       registrationNo: input.role === "STUDENT" ? institutionalId : null,
       employeeId: input.role === "STUDENT" ? null : institutionalId,
-      ...(input.role === "STUDENT"
-        ? {
-            studentProfile: {
-              create: {
-                program: input.program?.trim() || "BSCS",
-                batch: input.batch?.trim() || null,
-                semester: input.semester ?? null,
-                section: input.section?.trim() || null,
-              },
-            },
-          }
-        : {}),
-      ...(input.role === "FACULTY"
-        ? {
-            facultyProfile: {
-              create: {
-                designation: input.designation?.trim() || null,
-                office: input.office?.trim() || null,
-              },
-            },
-          }
-        : {}),
+      ...buildAccountProfileData(input),
     },
   });
 
-  // ── Clerk invitation e-mail (best-effort; status reported truthfully) ──
-  let invitation: CreateAccountResult["invitation"] = "skipped";
-  let invitationNote: string | undefined;
-  if (input.skipInvitation) {
-    invitationNote = "Invitation skipped (automation)";
-  } else if (clerkConfigured()) {
-    try {
-      const created = await inviteClerkUser(email, `${base}/activate`);
-      const pending = await findPendingInvitation(email).catch(() => undefined);
-      invitation = "sent";
-      invitationNote = pending
-        ? `Clerk invitation ${created.id} is pending — e-mail delivery is handled by Clerk (${base.includes("localhost") ? "development" : "check the Clerk e-mail settings"}), so use the activation link below if it doesn't arrive.`
-        : `Clerk invitation ${created.id} was accepted but its status could not be read back.`;
-    } catch (e) {
-      invitation = "failed";
-      invitationNote = e instanceof ClerkAdminError ? e.message : "Clerk request failed";
-    }
-  } else {
-    invitationNote = "CLERK_SECRET_KEY is not configured on this deployment";
-  }
+  // ── Credential delivery (portal mailer; Clerk invitations are disabled) ──
+  const qr = await buildQrCard(
+    { id: user.id, role: user.role, registrationNo: user.registrationNo, employeeId: user.employeeId },
+    base,
+  );
+
+  const invitation: CreateAccountResult["invitation"] = "skipped";
+  const invitationNote = input.skipInvitation
+    ? "Invitation/e-mail delivery skipped (automation)"
+    : "Clerk invitations are disabled — credentials are delivered by the portal mailer.";
+
+  const emailDelivery = input.skipInvitation
+    ? { sent: false, reason: "skipped" }
+    : await sendWelcomeEmail({
+        to: email,
+        name,
+        role: user.role,
+        institutionalId,
+        initialPassword: passwordWasSet ? password : undefined,
+        loginUrl,
+        activationUrl,
+        qrUrl: qr.url,
+        qrPng: qr.png,
+      });
 
   await recordAudit({
     actorId: actor.id,
@@ -266,10 +442,111 @@ export async function createAccount(actor: User, input: CreateAccountInput): Pro
     entity: "User",
     entityId: user.id,
     summary: `Created ${input.role} account ${institutionalId} (${email})`,
-    meta: { role: input.role, institutionalId, invitation, activationLink: Boolean(activationUrl) },
+    meta: {
+      role: input.role,
+      institutionalId,
+      invitation,
+      activationLink: Boolean(activationUrl),
+      passwordWasSet,
+      emailed: emailDelivery.sent,
+    },
   });
 
-  return { userId: user.id, institutionalId, invitation, invitationNote, activationUrl, activationNote };
+  return {
+    userId: user.id,
+    institutionalId,
+    role: user.role,
+    name,
+    invitation,
+    invitationNote,
+    activationUrl,
+    activationNote,
+    initialPassword: passwordWasSet ? password : undefined,
+    passwordWasSet,
+    loginUrl,
+    emailDelivery,
+    qrUrl: qr.url,
+    qrDataUrl: qr.dataUrl,
+  };
+}
+
+export type ResetPasswordResult = {
+  userId: string;
+  name: string;
+  email: string;
+  role: Role;
+  institutionalId: string;
+  initialPassword: string;
+  passwordWasSet: boolean;
+  loginUrl: string;
+  emailDelivery: { sent: boolean; reason?: string };
+  qrUrl: string;
+  qrDataUrl: string;
+};
+
+/**
+ * Admin reset: set a fresh strong password in Clerk, then offer the same
+ * credentials + QR card (and a Gmail SMTP attempt) as a newly created account.
+ */
+export async function resetUserPassword(actor: User, userId: string): Promise<ResetPasswordResult> {
+  requireUsersManage(actor);
+  const target = await prisma.user.findUnique({ where: { id: userId } });
+  if (!target) throw new ServiceError("not_found", "Account not found", 404);
+  if (!clerkConfigured()) throw new ServiceError("not_configured", "CLERK_SECRET_KEY is not configured", 500);
+  if (target.clerkId.startsWith("pending:")) {
+    throw new ServiceError("conflict", "This account is not linked to Clerk yet — use the activation link instead.", 409);
+  }
+
+  let password = generateInitialPassword();
+  try {
+    await setClerkPassword(target.clerkId, password);
+  } catch (e) {
+    if (!isPasswordPolicyError(e)) throw e;
+    password = generateInitialPassword();
+    await setClerkPassword(target.clerkId, password);
+  }
+  await setClerkBypassClientTrust(target.clerkId).catch(() => {});
+
+  const base = await appBaseUrl();
+  const loginUrl = `${base}/sign-in`;
+  const qr = await buildQrCard(
+    { id: target.id, role: target.role, registrationNo: target.registrationNo, employeeId: target.employeeId },
+    base,
+  );
+  const institutionalId = target.registrationNo ?? target.employeeId ?? target.email;
+  const emailDelivery = await sendWelcomeEmail({
+    to: target.email,
+    name: target.name,
+    role: target.role,
+    institutionalId,
+    initialPassword: password,
+    loginUrl,
+    qrUrl: qr.url,
+    qrPng: qr.png,
+  });
+
+  await recordAudit({
+    actorId: actor.id,
+    action: "account.password_reset",
+    entity: "User",
+    entityId: target.id,
+    summary: `Reset password for ${target.email} (${target.role})`,
+    meta: { emailed: emailDelivery.sent, qrIssued: true },
+  });
+
+  return {
+    userId: target.id,
+    name: target.name,
+    email: target.email,
+    role: target.role,
+    institutionalId,
+    initialPassword: password,
+    passwordWasSet: true,
+    loginUrl,
+    emailDelivery,
+    qrUrl: qr.url,
+    qrDataUrl: qr.dataUrl,
+  };
 }
 
 /** Admin: activate / deactivate. Deactivation also blocks Clerk sign-in. */
@@ -401,18 +678,22 @@ export async function updateAccountInfo(actor: User, userId: string, input: Acco
     }
   }
 
-  if (target.role === "FACULTY" && target.facultyProfile) {
+  if (target.role !== "STUDENT") {
     const profileData: Record<string, string | null> = {};
-    if (input.designation !== undefined && (input.designation?.trim() || null) !== target.facultyProfile.designation) {
+    if (input.designation !== undefined && (input.designation?.trim() || null) !== (target.facultyProfile?.designation ?? null)) {
       profileData.designation = input.designation?.trim() || null;
       changed.push("designation");
     }
-    if (input.office !== undefined && (input.office?.trim() || null) !== target.facultyProfile.office) {
+    if (input.office !== undefined && (input.office?.trim() || null) !== (target.facultyProfile?.office ?? null)) {
       profileData.office = input.office?.trim() || null;
       changed.push("office");
     }
     if (Object.keys(profileData).length > 0) {
-      await prisma.facultyProfile.update({ where: { userId }, data: profileData });
+      await prisma.facultyProfile.upsert({
+        where: { userId },
+        update: profileData,
+        create: { userId, ...profileData },
+      });
     }
   }
 

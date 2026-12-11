@@ -8,11 +8,15 @@ import {
   createAccountAction,
   importAccountsAction,
   recoveryLinkAction,
+  resetUserPasswordAction,
+  suggestInstitutionalIdAction,
   toggleActiveAction,
   updateAccountInfoAction,
   type AccountActionState,
 } from "@/app/(portal)/admin/users/actions";
+import type { Role } from "@/lib/rbac";
 import { UserAvatar } from "@/components/user-avatar";
+import { AccountCredentialsCard } from "@/components/account-credentials-card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,9 +36,31 @@ const ROLES = [
   ["ADMIN", "Administrator"],
 ] as const;
 
+const PROGRAMS = ["BSCS", "BSSE", "BSAI", "BSCY", "BBA", "PharmD"] as const;
+const SECTIONS = ["A", "B", "C"] as const;
+
+function makeStrongPassword(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  for (;;) {
+    const bytes = new Uint8Array(12);
+    window.crypto.getRandomValues(bytes);
+    let tail = "";
+    for (const byte of bytes) tail += alphabet[byte % alphabet.length];
+    if (/[A-Za-z]/.test(tail) && /\d/.test(tail)) return `SHU@${tail}`;
+  }
+}
+
 function Result({ state }: { state: AccountActionState | null }) {
   const [copied, setCopied] = useState(false);
   if (!state) return null;
+  if (state.ok && state.credentials) {
+    return (
+      <div className="mt-2 space-y-2">
+        <p className="text-sm text-muted-foreground">{state.message}</p>
+        <AccountCredentialsCard credentials={state.credentials} />
+      </div>
+    );
+  }
   return (
     <Alert variant={state.ok ? "success" : "destructive"} className="mt-2">
       <AlertTitle>{state.ok ? "Done" : "Not completed"}</AlertTitle>
@@ -62,11 +88,41 @@ function Result({ state }: { state: AccountActionState | null }) {
   );
 }
 
-export function CreateAccountForm() {
+export function CreateAccountForm({
+  departments,
+  suggestions,
+}: {
+  departments: string[];
+  suggestions: Partial<Record<Role, string>>;
+}) {
   const [state, formAction] = useActionState<AccountActionState | null, FormData>(
     async (_prev, formData) => createAccountAction(formData),
     null,
   );
+  const [role, setRole] = useState<Role>("STUDENT");
+  const [institutionalId, setInstitutionalId] = useState(suggestions.STUDENT ?? "");
+  const [autoId, setAutoId] = useState(true);
+  const [program, setProgram] = useState("BSCS");
+  const [batch, setBatch] = useState(String(new Date().getFullYear()));
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [refreshingId, setRefreshingId] = useState(false);
+  const isStudent = role === "STUDENT";
+
+  async function refreshSuggestedId(nextRole: Role = role, nextProgram = program, nextBatch = batch) {
+    setRefreshingId(true);
+    try {
+      const fd = new FormData();
+      fd.set("role", nextRole);
+      fd.set("program", nextProgram);
+      fd.set("batch", nextBatch);
+      const nextId = await suggestInstitutionalIdAction(fd);
+      setInstitutionalId(nextId);
+      setAutoId(true);
+    } finally {
+      setRefreshingId(false);
+    }
+  }
 
   return (
     <form action={formAction} className="space-y-3">
@@ -76,14 +132,19 @@ export function CreateAccountForm() {
           <Input name="name" required placeholder="Ayesha Khan" />
         </label>
         <label className="space-y-1 text-[13px] font-medium">
-          University email
+          Email (Gmail or @shu.edu.pk)
           <Input name="email" type="email" required placeholder="ayesha.khan@shu.edu.pk" />
         </label>
         <label className="space-y-1 text-[13px] font-medium">
           Role
           <select
             name="role"
-            defaultValue="STUDENT"
+            value={role}
+            onChange={(event) => {
+              const next = event.target.value as Role;
+              setRole(next);
+              if (autoId) setInstitutionalId(suggestions[next] ?? "");
+            }}
             className="border-input h-9 w-full rounded-md border bg-transparent px-2 text-sm"
           >
             {ROLES.map(([value, label]) => (
@@ -95,43 +156,175 @@ export function CreateAccountForm() {
         </label>
         <label className="space-y-1 text-[13px] font-medium">
           Department
-          <Input name="department" placeholder="Computer Science" />
+          <Input
+            name="department"
+            list="shu-department-options"
+            placeholder="Computer Science"
+            autoComplete="off"
+          />
+          <datalist id="shu-department-options">
+            {departments.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+        </label>
+        <label className="space-y-1 text-[13px] font-medium sm:col-span-2">
+          University / Employee ID{" "}
+          <span className="font-normal text-muted-foreground">(auto-suggested, editable)</span>
+          <div className="flex gap-2">
+            <Input
+              name="institutionalId"
+              value={institutionalId}
+              onChange={(event) => {
+                setInstitutionalId(event.target.value);
+                setAutoId(false);
+              }}
+              placeholder={role === "STUDENT" ? "S26CSC001" : role === "FACULTY" ? "FAC005" : "COORD002"}
+            />
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => void refreshSuggestedId()}
+              disabled={refreshingId}
+            >
+              {refreshingId ? <Loader2 className="h-4 w-4 animate-spin" /> : "Suggest next ID"}
+            </Button>
+          </div>
+        </label>
+
+        {isStudent ? (
+          <>
+            <label className="space-y-1 text-[13px] font-medium">
+              Programme
+              <select
+                name="program"
+                value={program}
+                onChange={(event) => {
+                  setProgram(event.target.value);
+                  if (autoId) void refreshSuggestedId(role, event.target.value, batch);
+                }}
+                className="border-input h-9 w-full rounded-md border bg-transparent px-2 text-sm"
+              >
+                {PROGRAMS.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1 text-[13px] font-medium">
+              Batch
+              <Input
+                name="batch"
+                value={batch}
+                onChange={(event) => {
+                  setBatch(event.target.value);
+                  if (autoId) void refreshSuggestedId(role, program, event.target.value);
+                }}
+                placeholder="2026"
+              />
+            </label>
+            <label className="space-y-1 text-[13px] font-medium">
+              Semester
+              <select
+                name="semester"
+                className="border-input h-9 w-full rounded-md border bg-transparent px-2 text-sm"
+              >
+                <option value="">—</option>
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1 text-[13px] font-medium">
+              Section
+              <select
+                name="section"
+                className="border-input h-9 w-full rounded-md border bg-transparent px-2 text-sm"
+              >
+                <option value="">—</option>
+                {SECTIONS.map((section) => (
+                  <option key={section} value={section}>
+                    {section}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        ) : (
+          <>
+            <label className="space-y-1 text-[13px] font-medium">
+              Designation / Specialization
+              <Input name="designation" placeholder="Assistant Professor — AI/ML" />
+            </label>
+            <label className="space-y-1 text-[13px] font-medium">
+              Office room
+              <Input name="office" placeholder="F-210" />
+            </label>
+            <label className="space-y-1 text-[13px] font-medium">
+              Office hours
+              <Input name="officeHours" placeholder="Mon–Thu, 11:00–13:00" />
+            </label>
+          </>
+        )}
+
+        <label className="space-y-1 text-[13px] font-medium">
+          Phone
+          <Input name="phone" placeholder="+92 3xx xxx xxxx" />
         </label>
         <label className="space-y-1 text-[13px] font-medium">
-          University ID <span className="font-normal text-muted-foreground">(blank = auto-assign)</span>
-          <Input name="institutionalId" placeholder="S22CSC011 / FAC004" />
+          Personal email
+          <Input name="personalEmail" type="email" placeholder="name@gmail.com" />
         </label>
-        <div className="grid grid-cols-2 gap-3">
-          <label className="space-y-1 text-[13px] font-medium">
-            Semester
-            <Input name="semester" inputMode="numeric" placeholder="7" />
+        {isStudent ? (
+          <label className="space-y-1 text-[13px] font-medium sm:col-span-2">
+            Postal address
+            <Input name="address" placeholder="House, street, city" />
           </label>
-          <label className="space-y-1 text-[13px] font-medium">
-            Section
-            <Input name="section" placeholder="A" />
-          </label>
-        </div>
-        <label className="space-y-1 text-[13px] font-medium">
-          Programme <span className="font-normal text-muted-foreground">(students)</span>
-          <Input name="program" placeholder="BSCS" />
-        </label>
-        <label className="space-y-1 text-[13px] font-medium">
-          Batch <span className="font-normal text-muted-foreground">(students)</span>
-          <Input name="batch" placeholder="2022" />
-        </label>
-        <label className="space-y-1 text-[13px] font-medium">
-          Designation <span className="font-normal text-muted-foreground">(faculty)</span>
-          <Input name="designation" placeholder="Lecturer" />
-        </label>
-        <label className="space-y-1 text-[13px] font-medium">
-          Office <span className="font-normal text-muted-foreground">(faculty)</span>
-          <Input name="office" placeholder="F-210" />
+        ) : null}
+
+        <label className="space-y-1 text-[13px] font-medium sm:col-span-2">
+          Initial password{" "}
+          <span className="font-normal text-muted-foreground">(blank generates a strong SHU@ password)</span>
+          <div className="flex flex-wrap gap-2">
+            <div className="relative min-w-[220px] flex-1">
+              <Input
+                name="initialPassword"
+                type={showPassword ? "text" : "password"}
+                autoComplete="new-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder="Leave blank to auto-generate"
+                className="pr-10"
+              />
+              <button
+                type="button"
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                onClick={() => setShowPassword((value) => !value)}
+                className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted-foreground hover:text-foreground"
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setPassword(makeStrongPassword());
+                setShowPassword(true);
+              }}
+            >
+              <KeyRound className="mr-1 h-4 w-4" />
+              Generate Strong Password
+            </Button>
+          </div>
         </label>
       </div>
       <p className="text-xs text-muted-foreground">
-        No password is set here. After creating the account you get a single-use <strong>activation link</strong> —
-        the holder opens it on UniSphere and chooses their own password. A Clerk invitation e-mail is also attempted;
-        if it doesn't arrive, hand over the activation link through a private channel.
+        The account is active immediately with the initial password. The credentials card below includes the QR
+        quick-login card and a Gmail compose button; a single-use activation link remains as a reset fallback.
       </p>
       <SubmitButton pendingLabel="Creating…">Create account</SubmitButton>
       <Result state={state} />
@@ -211,6 +404,26 @@ export function RecoveryLinkButton({ userId, disabled }: { userId: string; disab
         <Button type="submit" variant="secondary" disabled={pending || disabled}>
           {pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <KeyRound className="mr-2 h-4 w-4" />}
           Create activation link
+        </Button>
+      </form>
+      <Result state={state} />
+    </div>
+  );
+}
+
+export function ResetPasswordButton({ userId, disabled }: { userId: string; disabled?: boolean }) {
+  const [state, formAction, pending] = useActionState<AccountActionState | null, FormData>(
+    async (_prev, formData) => resetUserPasswordAction(formData),
+    null,
+  );
+
+  return (
+    <div>
+      <form action={formAction}>
+        <input type="hidden" name="userId" value={userId} />
+        <Button type="submit" variant="secondary" disabled={pending || disabled}>
+          {pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <KeyRound className="mr-2 h-4 w-4" />}
+          Reset Password &amp; Send via Gmail
         </Button>
       </form>
       <Result state={state} />
@@ -306,7 +519,7 @@ export function EditAccountForm({ account }: { account: EditableAccount }) {
     null,
   );
   const isStudent = account.role === "STUDENT";
-  const isFaculty = account.role === "FACULTY";
+  const isStaff = account.role !== "STUDENT";
 
   return (
     <form action={formAction} className="space-y-3">
@@ -340,10 +553,10 @@ export function EditAccountForm({ account }: { account: EditableAccount }) {
             </label>
           </>
         ) : null}
-        {isFaculty ? (
+        {isStaff ? (
           <>
             <label className="space-y-1 text-[13px] font-medium">
-              Designation
+              Designation / Specialization
               <Input name="designation" defaultValue={account.designation} />
             </label>
             <label className="space-y-1 text-[13px] font-medium">

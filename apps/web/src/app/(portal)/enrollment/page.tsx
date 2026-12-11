@@ -1,14 +1,17 @@
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, ClipboardList, Clock3, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ClipboardList, Clock3, Trash2, XCircle } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { getEnrollmentCatalog, listMyEnrollmentRequests, MAX_CREDITS_PER_REQUEST } from "@/server/services/enrollment";
 import { EnrollmentPicker } from "@/components/enrollment-picker";
 import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
 import { EmptyState } from "@/components/empty-state";
+import { ConfirmAction } from "@/components/confirm-action";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { deleteEnrollmentRequestAction } from "./actions";
 
 /**
  * Course Enrollment (student) — the catalogue, the selection, and the status of
@@ -27,10 +30,10 @@ const STATUS_META: Record<string, { label: string; className: string; Icon: type
 export default async function EnrollmentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; submitted?: string }>;
+  searchParams: Promise<{ error?: string; submitted?: string; cancelled?: string }>;
 }) {
   const user = await requireUser();
-  const { error, submitted } = await searchParams;
+  const { error, submitted, cancelled } = await searchParams;
 
   if (user.role !== "STUDENT") {
     return (
@@ -66,10 +69,18 @@ export default async function EnrollmentPage({
         </Alert>
       ) : null}
 
+      {cancelled ? (
+        <Alert className="mb-5 border-emerald-300 bg-emerald-50">
+          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          <AlertTitle>Request cancelled</AlertTitle>
+          <AlertDescription>The pending request and its course selections were removed.</AlertDescription>
+        </Alert>
+      ) : null}
+
       {error ? (
         <Alert variant="destructive" className="mb-5">
           <AlertTriangle className="h-4 w-4" />
-          <AlertTitle>That request could not be submitted</AlertTitle>
+          <AlertTitle>That action could not be completed</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
@@ -119,9 +130,27 @@ export default async function EnrollmentPage({
                         <Icon className="h-4 w-4 text-muted-foreground" />
                         <span className="font-medium">{r.items.map((i) => `${i.class.courseCode} ${i.class.title}`).join(", ")}</span>
                       </div>
-                      <Badge variant="outline" className={meta.className}>
-                        {meta.label}
-                      </Badge>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="outline" className={meta.className}>
+                          {meta.label}
+                        </Badge>
+                        {r.status === "PENDING" ? (
+                          <ConfirmAction
+                            action={deleteEnrollmentRequestAction}
+                            values={{ id: r.id }}
+                            title="Cancel this enrollment request?"
+                            description="The pending request and its course selections are removed permanently. You can submit a new request afterwards."
+                            confirmLabel="Cancel request"
+                            variant="destructive"
+                            trigger={
+                              <Button variant="ghost" size="sm" className="h-7 text-destructive hover:text-destructive">
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Cancel
+                              </Button>
+                            }
+                          />
+                        ) : null}
+                      </div>
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">
                       Submitted {r.createdAt.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}

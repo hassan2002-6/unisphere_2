@@ -3,11 +3,14 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, History, IdCard, Mail, ShieldCheck, UserCog } from "lucide-react";
 import { requireCapability } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { appBaseUrl } from "@/lib/app-url";
 import { ROLE_LABELS } from "@/lib/rbac";
 import { listAccountHistory } from "@/server/services/accounts";
+import { buildQrCard } from "@/server/qr-auth";
 import { PageHeader } from "@/components/page-header";
 import { SubmitButton } from "@/components/submit-button";
-import { AccountStatusButton, AdminPhotoCard, EditAccountForm, RecoveryLinkButton } from "@/components/admin-account-forms";
+import { AccountStatusButton, AdminPhotoCard, EditAccountForm, RecoveryLinkButton, ResetPasswordButton } from "@/components/admin-account-forms";
+import { QrLoginCard } from "@/components/qr-login-card";
 import { renderChangeDetail } from "@/lib/audit-format";
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
@@ -33,6 +36,15 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
   const history = await listAccountHistory(user.id);
   const isMe = user.id === me.id;
   const identity = user.registrationNo ?? user.employeeId ?? "—";
+  let qr: Awaited<ReturnType<typeof buildQrCard>> | null = null;
+  try {
+    qr = await buildQrCard(
+      { id: user.id, role: user.role, registrationNo: user.registrationNo, employeeId: user.employeeId },
+      await appBaseUrl(),
+    );
+  } catch (error) {
+    console.error("QR card generation failed:", error);
+  }
 
   return (
     <>
@@ -153,6 +165,15 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
         </div>
 
         <div className="space-y-5">
+          {qr ? (
+            <QrLoginCard
+              name={user.name}
+              roleLabel={ROLE_LABELS[user.role]}
+              institutionalId={identity}
+              qrUrl={qr.url}
+              qrDataUrl={qr.dataUrl}
+            />
+          ) : null}
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
@@ -243,6 +264,7 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
             <CardContent className="space-y-3">
               <AccountStatusButton userId={user.id} active={user.isActive} disabled={isMe} />
               <RecoveryLinkButton userId={user.id} disabled={!user.isActive} />
+              <ResetPasswordButton userId={user.id} disabled={!user.isActive || user.clerkId.startsWith("pending:")} />
               <p className="text-xs text-muted-foreground">
                 The activation link opens UniSphere on any device, signs the holder in once and asks them to create
                 their own password — it is single-use and expires in 24 hours, so share it through a private channel.

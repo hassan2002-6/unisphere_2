@@ -72,6 +72,7 @@ function toSlotLikes(
     courseCode: string;
     section: string;
     semester: string;
+    department: string;
     slots: { id: string; day: string; startMin: number; endMin: number; room: string | null; labId: string | null }[];
   }[],
 ): SlotLike[] {
@@ -88,6 +89,7 @@ function toSlotLikes(
       courseCode: c.courseCode,
       section: c.section,
       semester: c.semester,
+      department: c.department,
     })),
   );
 }
@@ -423,6 +425,7 @@ export async function saveSlot(user: User, input: SaveSlotInput, note?: string |
     courseCode: cls.courseCode,
     section: cls.section,
     semester: cls.semester,
+    department: cls.department,
   };
 
   // Merge the candidate into the live timetable and inspect every clash it
@@ -645,6 +648,7 @@ export async function previewSlotChange(user: User, proposed: SaveSlotInput): Pr
     courseCode: cls.courseCode,
     section: cls.section,
     semester: cls.semester,
+    department: cls.department,
   };
 
   const all = toSlotLikes(await prisma.courseClass.findMany({ include: { slots: true } }));

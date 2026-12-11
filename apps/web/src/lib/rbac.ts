@@ -16,6 +16,7 @@ export type Capability =
   | "assignments.submit"
   | "chat.use"
   | "forms.review"
+  | "forms.manage"
   | "complaints.manage"
   | "complaints.route"
   | "fyp.decide"
@@ -31,6 +32,7 @@ export type Capability =
   | "marks.manage"
   | "assignments.manage"
   | "students.search"
+  | "students.provision"
   | "messages.send"
   | "audit.view"
   | "users.manage"
@@ -75,6 +77,7 @@ const MATRIX: Record<Role, readonly Capability[]> = {
     "clashes.manage",
     "timetable.manage",
     "students.search",
+    "students.provision",
     "messages.send",
     "reports.view",
     "audit.view",
@@ -97,6 +100,7 @@ const MATRIX: Record<Role, readonly Capability[]> = {
   ADMIN: [
     "forms.submit",
     "forms.review",
+    "forms.manage",
     "complaints.manage",
     "complaints.route",
     "fyp.decide",
@@ -112,6 +116,7 @@ const MATRIX: Record<Role, readonly Capability[]> = {
     "marks.manage",
     "assignments.manage",
     "students.search",
+    "students.provision",
     "messages.send",
     "audit.view",
     "users.manage",
@@ -151,6 +156,7 @@ export const CAPABILITY_LABELS: Record<Capability, string> = {
   "assignments.submit": "Submit coursework assignments",
   "chat.use": "Use the AI assistant",
   "forms.review": "Review form submissions",
+  "forms.manage": "Manage form templates and delete submissions",
   "complaints.manage": "Handle complaints",
   "complaints.route": "Configure complaint categories and routing",
   "fyp.decide": "Decide FYP applications & assign supervisors",
@@ -166,6 +172,7 @@ export const CAPABILITY_LABELS: Record<Capability, string> = {
   "marks.manage": "Enter marks and publish results",
   "assignments.manage": "Create assignments and grade submissions",
   "students.search": "Search student records",
+  "students.provision": "Create student accounts and issue credentials",
   "messages.send": "Send internal messages",
   "audit.view": "Read the audit log",
   "users.manage": "Manage users and roles",

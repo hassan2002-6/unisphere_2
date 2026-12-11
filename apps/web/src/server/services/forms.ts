@@ -4,6 +4,7 @@ import { can } from "@/lib/rbac";
 import { assertTransition } from "@/server/status";
 import { buildFormSchema, formFieldsSchema, type FormFieldSpec } from "@/lib/validation";
 import { toBytes } from "@/server/bytes";
+import { recordAudit } from "./audit";
 import { notifyRole, notifyUser } from "./notifications";
 
 /**
@@ -273,6 +274,45 @@ export async function withdrawSubmission(user: User, id: string) {
     );
     return updated;
   });
+}
+
+/**
+ * Permanently delete a submission. The submitter may remove their own record;
+ * an administrator (forms.manage) may remove any record. Child FormEvent rows
+ * are deleted explicitly in the same transaction as the submission.
+ */
+export async function deleteSubmission(user: User, id: string) {
+  const sub = await prisma.formSubmission.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      submittedById: true,
+      status: true,
+      template: { select: { title: true } },
+    },
+  });
+  if (!sub) throw new ServiceError("not_found", "Submission not found", 404);
+
+  const isOwner = sub.submittedById === user.id;
+  const isManager = can(user.role, "forms.manage");
+  if (!isOwner && !isManager) {
+    throw new ServiceError("forbidden", "You can only delete your own submission", 403);
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.formEvent.deleteMany({ where: { submissionId: id } });
+    await tx.formSubmission.delete({ where: { id } });
+  });
+
+  await recordAudit({
+    actorId: user.id,
+    action: "form.delete",
+    entity: "FormSubmission",
+    entityId: id,
+    summary: `Deleted ${isOwner ? "own" : "a"} submission “${sub.template.title}” (status ${sub.status})`,
+  });
+
+  return { id };
 }
 
 /**

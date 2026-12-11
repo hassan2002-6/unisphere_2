@@ -1,25 +1,27 @@
 import Link from "next/link";
-import { CheckCircle2, ClipboardList, Clock, FilePlus2 } from "lucide-react";
+import { CheckCircle2, ClipboardList, Clock, FilePlus2, Trash2 } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { listMySubmissions } from "@/server/services/forms";
 import { StatusBadge } from "@/components/status-badge";
 import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
 import { EmptyState } from "@/components/empty-state";
+import { ConfirmAction } from "@/components/confirm-action";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { deleteSubmissionAction } from "../forms/actions";
 
 export const dynamic = "force-dynamic";
 
 export default async function SubmissionsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ submitted?: string; withdrawn?: string }>;
+  searchParams: Promise<{ submitted?: string; withdrawn?: string; deleted?: string; error?: string }>;
 }) {
   const user = await requireUser();
-  const { submitted, withdrawn } = await searchParams;
+  const { submitted, withdrawn, deleted, error } = await searchParams;
 
   let data: Awaited<ReturnType<typeof listMySubmissions>> | null = null;
   try {
@@ -73,6 +75,18 @@ export default async function SubmissionsPage({
         <Alert variant="muted">
           <AlertTitle>Withdrawn</AlertTitle>
           <AlertDescription>The submission was withdrawn and is no longer under review.</AlertDescription>
+        </Alert>
+      ) : null}
+      {deleted ? (
+        <Alert variant="success">
+          <AlertTitle>Submission deleted</AlertTitle>
+          <AlertDescription>The record and its event history were permanently removed.</AlertDescription>
+        </Alert>
+      ) : null}
+      {error ? (
+        <Alert variant="destructive">
+          <AlertTitle>Could not complete that action</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
 
@@ -137,9 +151,25 @@ export default async function SubmissionsPage({
                       })}
                     </TableCell>
                     <TableCell className="pr-5 text-right">
-                      <Button asChild variant="ghost" size="sm">
-                        <Link href={`/submissions/${s.id}`}>View</Link>
-                      </Button>
+                      <div className="flex items-center justify-end gap-1">
+                        <Button asChild variant="ghost" size="sm">
+                          <Link href={`/submissions/${s.id}`}>View</Link>
+                        </Button>
+                        <ConfirmAction
+                          action={deleteSubmissionAction}
+                          values={{ id: s.id }}
+                          title="Delete this submission permanently?"
+                          description="The submission and its full event timeline are removed. This cannot be undone."
+                          confirmLabel="Delete"
+                          variant="destructive"
+                          trigger={
+                            <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive">
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Delete
+                            </Button>
+                          }
+                        />
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}

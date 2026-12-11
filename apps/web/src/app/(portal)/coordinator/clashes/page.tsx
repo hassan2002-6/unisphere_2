@@ -4,6 +4,7 @@ import { requireCapability } from "@/lib/auth";
 import { getClashReport, minToLabel, formatDay } from "@/server/services/schedule";
 import { listClashReports } from "@/server/services/clash-reports";
 import { ClashBadge } from "@/components/clash-badge";
+import { AiClashResolverPanel } from "@/components/ai-clash-resolver-panel";
 import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
 import { EmptyState } from "@/components/empty-state";
@@ -95,6 +96,8 @@ export default async function ClashMonitorPage() {
         description="Room, lab, faculty, section and exam clashes across the whole timetable — computed live."
       />
 
+      <AiClashResolverPanel />
+
       <section aria-label="Clash summary" className="grid gap-4 sm:grid-cols-2">
         <StatCard
           label="Active clashes"
@@ -131,7 +134,7 @@ export default async function ClashMonitorPage() {
           <EmptyState
             icon={CircleCheck}
             title="No unresolved clashes"
-            description="The timetable is clean. 🎉 New clashes appear here the moment the schedule changes."
+            description="The timetable is clean. New clashes appear here the moment the schedule changes."
             compact
           />
         ) : (

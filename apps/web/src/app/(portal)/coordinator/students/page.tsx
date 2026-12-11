@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { Search, UserSearch } from "lucide-react";
 import { requireUser, requireCapability } from "@/lib/auth";
+import { can } from "@/lib/rbac";
 import { searchStudents, type StudentSearchRow } from "@/server/services/students";
 import { PageHeader } from "@/components/page-header";
 import { EmptyState } from "@/components/empty-state";
+import { CreateStudentAccountForm } from "@/components/create-student-form";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -35,7 +37,7 @@ export default async function CoordinatorStudentsPage({
 }: {
   searchParams: Promise<{ q?: string; courseCode?: string; semester?: string }>;
 }) {
-  await requireUser();
+  const user = await requireUser();
   await requireCapability("students.search");
 
   const { q, courseCode, semester } = await searchParams;
@@ -63,6 +65,18 @@ export default async function CoordinatorStudentsPage({
         title="Students"
         description="Search all students by name, registration number or email — filter by course code or semester to narrow the list."
       />
+
+      {can(user.role, "students.provision") ? (
+        <details open className="rounded-xl border bg-card px-5 py-4">
+          <summary className="cursor-pointer text-sm font-semibold">
+            Create Student Account{" "}
+            <span className="font-normal text-muted-foreground">— provision a Student ID and issue credentials</span>
+          </summary>
+          <div className="mt-4">
+            <CreateStudentAccountForm />
+          </div>
+        </details>
+      ) : null}
 
       <Card>
         <CardHeader className="py-4">

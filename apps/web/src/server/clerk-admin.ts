@@ -92,11 +92,14 @@ export async function inviteClerkUser(email: string, redirectUrl: string): Promi
 }
 
 /**
- * Create the Clerk user up-front with NO password (`skip_password_requirement`)
- * so the account holder can be handed a single-use activation link immediately
- * — no waiting for an invitation e-mail to be delivered.
+ * Create the Clerk user. When a password is supplied it is set immediately so
+ * the holder can sign in as soon as the account row exists; without one the
+ * user is passwordless and an activation ticket is the only way in.
+ *
+ * `bypass_client_trust` is a user-level setting applied afterwards (Clerk's
+ * create endpoint does not take it); the password itself is still required.
  */
-export async function createClerkUser(email: string, fullName: string): Promise<{ id: string }> {
+export async function createClerkUser(email: string, fullName: string, password?: string): Promise<{ id: string }> {
   const parts = fullName.trim().split(/\s+/).filter(Boolean);
   const first = parts[0] ?? email.split("@")[0];
   const last = parts.slice(1).join(" ");
@@ -106,7 +109,7 @@ export async function createClerkUser(email: string, fullName: string): Promise<
       email_address: [email],
       first_name: first,
       ...(last ? { last_name: last } : {}),
-      skip_password_requirement: true,
+      ...(password ? { password, skip_password_checks: false } : { skip_password_requirement: true }),
     }),
   });
   try {
@@ -115,6 +118,14 @@ export async function createClerkUser(email: string, fullName: string): Promise<
     // best-effort; the user.created webhook retries this
   }
   return created;
+}
+
+/** Set or replace a Clerk user's password (used when re-provisioning an existing identity). */
+export async function setClerkPassword(clerkId: string, password: string): Promise<void> {
+  await clerk(`/users/${clerkId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ password }),
+  });
 }
 
 export type ClerkInvitationLite = {
@@ -178,4 +189,15 @@ export async function createClerkSignInToken(clerkId: string, expiresInSeconds =
     body: JSON.stringify({ user_id: clerkId, expires_in_seconds: expiresInSeconds }),
   });
   return res.token;
+}
+
+/** Alias used by the QR quick-login flow (fresh ticket on every scan). */
+export async function createClerkSignInTicket(clerkId: string, expiresInSeconds = 900): Promise<string> {
+  return createClerkSignInToken(clerkId, expiresInSeconds);
+}
+
+/** Remove a Clerk identity (E2E cleanup only; the portal never deletes accounts). */
+export async function deleteClerkUser(clerkId: string): Promise<void> {
+  if (!clerkId || clerkId.startsWith("pending:")) return;
+  await clerk(`/users/${clerkId}`, { method: "DELETE" });
 }

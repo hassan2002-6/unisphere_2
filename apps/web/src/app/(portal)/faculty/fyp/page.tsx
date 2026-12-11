@@ -119,7 +119,7 @@ export default async function FacultyFypPage({
                     name="note"
                     rows={2}
                     required
-                    placeholder="Progress remark — e.g. “Literature review received; refine the evaluation plan before the next demo.”"
+                    placeholder="Progress remark — e.g. “Literature review received; refine the evaluation plan before the next review.”"
                     aria-label={`Progress note for ${p.title}`}
                   />
                   <SubmitButton size="sm" pendingLabel="Saving…">

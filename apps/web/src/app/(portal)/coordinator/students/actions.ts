@@ -1,10 +1,12 @@
 "use server";
 
-import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { requireCapability } from "@/lib/auth";
 import { correctStudentRecord } from "@/server/services/students";
+import { createAccount } from "@/server/services/accounts";
 import { ServiceError } from "@/server/services/forms";
+import type { AccountActionState } from "@/lib/account-types";
 
 /**
  * Authorized record corrections (spec §8). Coordinators (and admins) may fix a
@@ -37,4 +39,62 @@ export async function correctStudentRecordAction(formData: FormData) {
   revalidatePath(destination);
   revalidatePath("/coordinator/students");
   redirect(`${destination}?saved=${encodeURIComponent(note)}`);
+}
+
+/**
+ * Create a student account (Coordinator or Administrator). The service
+ * re-checks `students.provision`, forces a STUDENT profile, sets the Clerk
+ * password and emails/copies the credentials.
+ */
+export async function createStudentAccountAction(formData: FormData): Promise<AccountActionState> {
+  const me = await requireCapability("students.provision");
+
+  const value = (key: string) => String(formData.get(key) ?? "").trim();
+  const name = value("name");
+  const email = value("email").toLowerCase();
+  const institutionalId = value("institutionalId");
+  const semesterRaw = value("semester");
+  const semester = semesterRaw ? Number.parseInt(semesterRaw, 10) : undefined;
+
+  try {
+    const result = await createAccount(me, {
+      name,
+      email,
+      role: "STUDENT",
+      institutionalId: institutionalId || undefined,
+      department: value("department") || undefined,
+      program: value("program") || undefined,
+      semester: semester !== undefined && Number.isFinite(semester) ? semester : undefined,
+      section: value("section") || undefined,
+      initialPassword: value("initialPassword") || undefined,
+    });
+
+    revalidatePath("/coordinator/students");
+    revalidatePath("/admin/users");
+    const message = result.emailDelivery.sent
+      ? `Created ${result.institutionalId} for ${name}. Credentials emailed to ${email}.`
+      : result.passwordWasSet
+        ? `Created ${result.institutionalId} for ${name}. Account is active — copy the credentials below.`
+        : `Created ${result.institutionalId} for ${name}. Use the activation link below to set a password.`;
+
+    return {
+      ok: true,
+      message,
+      credentials: {
+        institutionalId: result.institutionalId,
+        email,
+        passwordSet: result.passwordWasSet,
+        initialPassword: result.initialPassword,
+        loginUrl: result.loginUrl,
+        activationUrl: result.activationUrl,
+        emailSent: result.emailDelivery.sent,
+        emailReason: result.emailDelivery.reason,
+      },
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof ServiceError ? error.message : "Could not create the student account — try again.",
+    };
+  }
 }

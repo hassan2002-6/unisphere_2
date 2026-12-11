@@ -11,29 +11,15 @@ import { ShuLogo } from "@/components/shu-logo";
  * Lightweight SHU-branded layout: red/white/neutral, the university name and
  * the portal descriptor, and a university-logo slot (authorized asset at
  * `public/branding/shu-logo.png`, otherwise a clearly replaceable placeholder).
- * Accepts a University ID (S22CSC003, FAC001, …) or an email, a password with
- * show/hide, Forgot-password, optional Google SSO and admin-issued single-use
- * recovery tickets (?ticket=…).
+ * Accepts a Student / University ID (S22CSC003, FAC001, …), a password with
+ * show/hide, Forgot-password and admin-issued single-use recovery tickets
+ * (?ticket=…).
  */
 
 export const metadata: Metadata = {
   title: { absolute: "Sign in · UniSphere — Salim Habib University" },
   description: "Sign in to UniSphere — the Salim Habib University student support and management portal.",
 };
-
-/**
- * Development-only demo roster — roles and University IDs only. Passwords are
- * never rendered here (or anywhere in the app); this block does not exist in
- * production builds. Provision the roster with the seed + link scripts
- * (see DEMO-LOGIN.md at the repository root).
- */
-const DEV_DEMO_ACCOUNTS = [
-  { role: "Student", id: "S22CSC001", email: "student@shu.edu.pk" },
-  { role: "Faculty", id: "FAC001", email: "faculty@shu.edu.pk" },
-  { role: "Course Coordinator", id: "COORD001", email: "coordinator@shu.edu.pk" },
-  { role: "FYP Head", id: "FYP001", email: "fyphead@shu.edu.pk" },
-  { role: "Admin", id: "ADMIN001", email: "admin@shu.edu.pk" },
-] as const;
 
 export default function SignInPage() {
   return (
@@ -61,30 +47,6 @@ export default function SignInPage() {
           <p className="mt-5 text-center text-xs text-muted-foreground">
             Accounts are issued by the university&apos;s coordination office.
           </p>
-
-          {process.env.NODE_ENV === "development" ? (
-        <section
-          aria-label="Demo accounts (development only)"
-          className="mt-8 w-full max-w-[420px] rounded-2xl border border-dashed border-border bg-card p-5"
-        >
-          <h2 className="text-[13px] font-semibold text-foreground">Demo accounts — development only</h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            This list is hidden in production builds, and passwords are never shown here. Provision the roster with{" "}
-            <code className="rounded bg-secondary px-1 py-0.5 text-[11px]">bun run seed</code> +{" "}
-            <code className="rounded bg-secondary px-1 py-0.5 text-[11px]">bun run scripts/link-clerk-users.ts</code> (see DEMO-LOGIN.md).
-          </p>
-          <ul className="mt-3 divide-y">
-            {DEV_DEMO_ACCOUNTS.map((account) => (
-              <li key={account.id} className="flex items-center justify-between gap-3 py-2 text-[13px]">
-                <span className="font-medium">{account.role}</span>
-                <span className="font-mono text-xs text-muted-foreground">
-                  {account.id} · {account.email}
-                </span>
-              </li>
-            ))}
-          </ul>
-            </section>
-          ) : null}
         </main>
       </div>
 
@@ -99,7 +61,7 @@ export default function SignInPage() {
         aria-hidden
         className="relative hidden bg-primary lg:block"
         style={{
-          backgroundImage: "linear-gradient(200deg, rgba(200,16,46,0.42), rgba(24,10,14,0.62)), url(/branding/shu-campus.jpg)",
+          backgroundImage: "linear-gradient(200deg, rgba(200,16,46,0.42), rgba(24,10,14,0.62)), url(/branding/cs-faculty.jpg)",
           backgroundSize: "cover, cover",
           backgroundPosition: "center, center",
         }}

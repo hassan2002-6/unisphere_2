@@ -2,11 +2,14 @@ import { BadgeCheck, History, IdCard, Mail, ShieldCheck, UserCircle } from "luci
 import { requireUser } from "@/lib/auth";
 import { CAPABILITY_LABELS, capabilitiesFor, ROLE_LABELS } from "@/lib/rbac";
 import { prisma } from "@/lib/db";
+import { appBaseUrl } from "@/lib/app-url";
 import { listAudit } from "@/server/services/audit";
+import { buildQrCard } from "@/server/qr-auth";
 import { renderChangeDetail } from "@/lib/audit-format";
 import { PageHeader } from "@/components/page-header";
 import { ProfileDetailsCard } from "@/components/profile-details-card";
 import { ProfilePhotoCard } from "@/components/profile-photo-card";
+import { QrLoginCard } from "@/components/qr-login-card";
 import { UserAvatar } from "@/components/user-avatar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -49,6 +52,15 @@ export default async function ProfilePage({
 
   const uniId = user.registrationNo ?? user.employeeId ?? null;
   const canList = capabilitiesFor(user.role);
+  let qr: Awaited<ReturnType<typeof buildQrCard>> | null = null;
+  try {
+    qr = await buildQrCard(
+      { id: user.id, role: user.role, registrationNo: user.registrationNo, employeeId: user.employeeId },
+      await appBaseUrl(),
+    );
+  } catch (error) {
+    console.error("QR card generation failed:", error);
+  }
 
   return (
     <>
@@ -97,6 +109,16 @@ export default async function ProfilePage({
         version={user.avatarUpdatedAt?.getTime() ?? null}
         managedByAdmin={user.role === "STUDENT"}
       />
+
+      {qr ? (
+        <QrLoginCard
+          name={user.name}
+          roleLabel={ROLE_LABELS[user.role]}
+          institutionalId={uniId ?? "—"}
+          qrUrl={qr.url}
+          qrDataUrl={qr.dataUrl}
+        />
+      ) : null}
 
       <ProfileDetailsCard
         role={user.role}

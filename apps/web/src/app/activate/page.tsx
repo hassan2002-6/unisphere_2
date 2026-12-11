@@ -56,7 +56,7 @@ export default function ActivatePage() {
         className="relative hidden bg-primary lg:block"
         style={{
           backgroundImage:
-            "linear-gradient(200deg, rgba(200,16,46,0.42), rgba(24,10,14,0.62)), url(/branding/shu-campus.jpg)",
+            "linear-gradient(200deg, rgba(200,16,46,0.42), rgba(24,10,14,0.62)), url(/branding/cs-faculty.jpg)",
           backgroundSize: "cover, cover",
           backgroundPosition: "center, center",
         }}

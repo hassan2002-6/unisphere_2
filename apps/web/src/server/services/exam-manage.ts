@@ -63,6 +63,7 @@ async function toExamLikes(): Promise<{ exams: ExamLike[]; slots: SlotLike[] }> 
       courseCode: c.courseCode,
       section: c.section,
       semester: c.semester,
+      department: c.department,
     })),
   );
   const exams: ExamLike[] = classes.flatMap((c) =>
@@ -76,6 +77,10 @@ async function toExamLikes(): Promise<{ exams: ExamLike[]; slots: SlotLike[] }> 
       hall: e.hall,
       section: c.section,
       facultyId: c.facultyId,
+      term: c.semester,
+      courseCode: c.courseCode,
+      className: c.title,
+      department: c.department,
     })),
   );
   return { exams, slots };
@@ -116,6 +121,10 @@ export async function saveExam(user: User, input: SaveExamInput) {
     hall: input.hall?.trim() || null,
     section: cls.section,
     facultyId: cls.facultyId,
+    term: cls.semester,
+    courseCode: cls.courseCode,
+    className: cls.title,
+    department: cls.department,
   };
 
   const { exams, slots } = await toExamLikes();

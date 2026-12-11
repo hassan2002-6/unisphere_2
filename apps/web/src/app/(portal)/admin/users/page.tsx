@@ -13,6 +13,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CreateAccountForm, CsvImportForm } from "@/components/admin-account-forms";
+import { ensureDepartments, nextInstitutionalId, SHU_DEPARTMENTS } from "@/server/services/accounts";
 import { StatusBadge } from "@/components/status-badge";
 import { roleChangeAction } from "./actions";
 
@@ -66,6 +67,27 @@ export default async function AdminUsersPage({
   const me = await requireCapability("users.manage");
   const { q, changed, error } = await searchParams;
   const query = (q ?? "").trim();
+
+  let departments: string[] = [...SHU_DEPARTMENTS];
+  let suggestions: Partial<Record<Role, string>> = {};
+  try {
+    departments = await ensureDepartments();
+  } catch (departmentError) {
+    console.error("department seed failed:", departmentError);
+  }
+  try {
+    const year = String(new Date().getFullYear());
+    const [student, faculty, coordinator, fypHead, admin] = await Promise.all([
+      nextInstitutionalId("STUDENT", "BSCS", year),
+      nextInstitutionalId("FACULTY"),
+      nextInstitutionalId("COORDINATOR"),
+      nextInstitutionalId("FYP_HEAD"),
+      nextInstitutionalId("ADMIN"),
+    ]);
+    suggestions = { STUDENT: student, FACULTY: faculty, COORDINATOR: coordinator, FYP_HEAD: fypHead, ADMIN: admin };
+  } catch (suggestionError) {
+    console.error("ID suggestion failed:", suggestionError);
+  }
 
   let users: UserRow[] = [];
   let roleCounts: Partial<Record<Role, number>> = {};
@@ -190,7 +212,7 @@ export default async function AdminUsersPage({
               </span>
             </summary>
             <div className="mt-4">
-              <CreateAccountForm />
+              <CreateAccountForm departments={departments} suggestions={suggestions} />
             </div>
           </details>
 

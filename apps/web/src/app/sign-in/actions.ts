@@ -1,12 +1,14 @@
 "use server";
 
 import { headers } from "next/headers";
-import { resolveLoginIdentifier, signInHintFor } from "@/server/services/accounts";
+import { resolveLoginIdentifier } from "@/server/services/accounts";
+import { ServiceError } from "@/server/services/forms";
 
 /**
- * Sign-in support (spec §4): the login form accepts a University ID
- * (S22CSC003, FAC001, COORD001, …) or an email address. Clerk authenticates
- * by email, so an ID is resolved to its linked account here — server-side.
+ * Sign-in support (spec §4): the login form accepts a Student / University ID
+ * (S22CSC003, FAC001, COORD001, …). Clerk authenticates by email, so an ID is
+ * resolved to its linked account here — server-side. Students cannot use an
+ * email address; staff email remains a quiet fallback.
  *
  * A tiny in-process limiter keeps the ID → email mapping from being enumerated.
  */
@@ -26,25 +28,31 @@ function rateLimited(key: string): boolean {
   return entry.count > MAX_PER_WINDOW;
 }
 
-export async function resolveLoginIdentifierAction(
-  identifier: string,
-): Promise<{ email: string; name: string } | null> {
-  const h = await headers();
-  const ip = (h.get("x-forwarded-for") ?? "local").split(",")[0]?.trim() || "local";
-  if (rateLimited(ip)) return null;
-  if (typeof identifier !== "string" || identifier.length > 120) return null;
-  return resolveLoginIdentifier(identifier);
-}
+export type LoginResolution =
+  | { ok: true; email: string; name: string }
+  | { ok: false; error: string };
 
-/**
- * Which credential does the account actually have (password vs Google)? Asked
- * only after a failed password attempt, so the holder of a Google-created
- * account is told to use the Google button instead of seeing a raw Clerk error.
- */
-export async function signInHintAction(identifier: string): Promise<"password" | "google" | "unknown" | null> {
+export async function resolveLoginIdentifierAction(identifier: string): Promise<LoginResolution> {
   const h = await headers();
   const ip = (h.get("x-forwarded-for") ?? "local").split(",")[0]?.trim() || "local";
-  if (rateLimited(ip)) return null;
-  if (typeof identifier !== "string" || identifier.length > 120) return null;
-  return signInHintFor(identifier);
+  if (rateLimited(ip)) {
+    return { ok: false, error: "Too many sign-in attempts — wait a minute and try again." };
+  }
+  if (typeof identifier !== "string" || identifier.length > 120) {
+    return { ok: false, error: "Enter your Student / University ID." };
+  }
+
+  try {
+    const user = await resolveLoginIdentifier(identifier, { rejectStudentEmail: true });
+    if (!user) {
+      return {
+        ok: false,
+        error: "We couldn't find that Student / University ID. Check it with the coordination office.",
+      };
+    }
+    return { ok: true, email: user.email, name: user.name };
+  } catch (error) {
+    if (error instanceof ServiceError) return { ok: false, error: error.message };
+    return { ok: false, error: "Sign-in could not be completed. Please try again." };
+  }
 }

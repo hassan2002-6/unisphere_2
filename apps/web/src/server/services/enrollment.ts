@@ -78,27 +78,34 @@ export async function getEnrollmentCatalog(user: User): Promise<{
   const prereqByCode = new Map(plan.map((p) => [p.courseCode, p.prereq?.trim() || null]));
   const semesterByCode = new Map(plan.map((p) => [p.courseCode, p.semester]));
 
+  const [enrollments, termRow] = await Promise.all([
+    prisma.enrollment.findMany({
+      where: { studentId: user.id },
+      select: { classId: true, status: true, class: { select: { credits: true } } },
+    }),
+    prisma.enrollment.findFirst({
+      where: { studentId: user.id, status: "ACTIVE" },
+      orderBy: { enrolledAt: "desc" },
+      select: { class: { select: { semester: true } } },
+    }),
+  ]);
+  const enrolledIds = new Set(enrollments.map((e) => e.classId));
+  const activeCredits = enrollments.filter((e) => e.status === "ACTIVE").reduce((sum, e) => sum + (e.class.credits ?? 0), 0);
+  const currentTerm = termRow?.class.semester ?? null;
+
+  // Only offer timetabled classes in the student's current teaching term.
+  // Past/completed terms (e.g. Spring 2026) have no slots and are not selectable.
   const classes = await prisma.courseClass.findMany({
     where: {
       ...(user.department ? departmentWhere(user.department) : {}),
+      slots: { some: {} },
+      ...(currentTerm ? { semester: currentTerm } : {}),
     },
     include: {
       faculty: { select: { name: true } },
       slots: { orderBy: [{ day: "asc" }, { startMin: "asc" }] },
     },
     orderBy: { courseCode: "asc" },
-  });
-
-  const enrollments = await prisma.enrollment.findMany({ where: { studentId: user.id }, select: { classId: true, status: true, class: { select: { credits: true } } } });
-  const enrolledIds = new Set(enrollments.map((e) => e.classId));
-  const activeCredits = enrollments.filter((e) => e.status === "ACTIVE").reduce((sum, e) => sum + (e.class.credits ?? 0), 0);
-
-  // The student's current teaching term, inferred from their active enrollments
-  // (the schema has no term table) — used to label the page honestly.
-  const termRow = await prisma.enrollment.findFirst({
-    where: { studentId: user.id, status: "ACTIVE" },
-    orderBy: { enrolledAt: "desc" },
-    select: { class: { select: { semester: true } } },
   });
 
   const courses: CatalogCourse[] = classes.map((c) => {
@@ -133,7 +140,7 @@ export async function getEnrollmentCatalog(user: User): Promise<{
     courses,
     enrolledCount: enrollments.length,
     activeCredits,
-    term: termRow?.class.semester ?? null,
+    term: currentTerm,
   };
 }
 
@@ -299,6 +306,43 @@ export async function listMyEnrollmentRequests(user: User) {
     orderBy: { createdAt: "desc" },
     include: { items: { include: { class: { include: { faculty: { select: { name: true } } } } } }, decidedBy: { select: { name: true } } },
   });
+}
+
+/** Student cancels their own PENDING enrollment request (items + request). */
+export async function deleteEnrollmentRequest(user: User, requestId: string) {
+  requireStudent(user);
+  const request = await prisma.enrollmentRequest.findFirst({
+    where: { id: requestId, studentId: user.id },
+    select: {
+      id: true,
+      status: true,
+      items: { select: { class: { select: { courseCode: true } } } },
+    },
+  });
+  if (!request) throw new ServiceError("not_found", "Enrollment request not found", 404);
+  if (request.status !== "PENDING") {
+    throw new ServiceError(
+      "conflict",
+      `Only pending requests can be cancelled — this request is ${request.status.toLowerCase()}.`,
+      409,
+    );
+  }
+
+  const codes = request.items.map((i) => i.class.courseCode).join(", ");
+  await prisma.$transaction(async (tx) => {
+    await tx.enrollmentRequestItem.deleteMany({ where: { requestId } });
+    await tx.enrollmentRequest.delete({ where: { id: requestId } });
+  });
+
+  await recordAudit({
+    actorId: user.id,
+    action: "enrollment.cancel",
+    entity: "EnrollmentRequest",
+    entityId: requestId,
+    summary: `Cancelled pending enrollment request${codes ? ` for ${codes}` : ""}`,
+  });
+
+  return { id: requestId };
 }
 
 /** Coordinator desk: every request, newest first, with the student's identity. */

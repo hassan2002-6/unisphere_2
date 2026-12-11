@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { formFieldsSchema, type FormFieldSpec } from "@/lib/validation";
-import { ServiceError, decideSubmission, resubmitForm, submitForm, withdrawSubmission, type SubmissionAttachment } from "@/server/services/forms";
+import { ServiceError, decideSubmission, deleteSubmission, resubmitForm, submitForm, withdrawSubmission, type SubmissionAttachment } from "@/server/services/forms";
 import type { FormActionState } from "@/components/dynamic-form";
 import type { FormStatus } from "@unisphere/db";
 
@@ -91,12 +91,37 @@ export async function withdrawAction(formData: FormData) {
   if (!id) return;
   try {
     await withdrawSubmission(user, id);
-  } catch {
-    // invalid transition or not found → stay put; the page shows current state
+  } catch (error) {
+    const message =
+      error instanceof ServiceError ? error.message : "Could not withdraw this submission — please try again.";
+    redirect(`/submissions/${id}?error=${encodeURIComponent(message)}`);
   }
   revalidatePath("/submissions");
   revalidatePath(`/submissions/${id}`);
   revalidatePath("/reviews");
+}
+
+/** Permanently delete one submission (owner or admin), then leave the detail page. */
+export async function deleteSubmissionAction(formData: FormData) {
+  const user = await requireUser();
+  const id = String(formData.get("id") ?? "");
+  if (!id) redirect("/submissions");
+
+  try {
+    await deleteSubmission(user, id);
+  } catch (error) {
+    const message =
+      error instanceof ServiceError ? error.message : "Could not delete this submission — please try again.";
+    revalidatePath("/submissions");
+    redirect(`/submissions?error=${encodeURIComponent(message)}`);
+  }
+
+  revalidatePath("/submissions");
+  revalidatePath(`/submissions/${id}`);
+  revalidatePath("/reviews");
+  revalidatePath("/faculty/reviews");
+  revalidatePath("/dashboard");
+  redirect("/submissions?deleted=1");
 }
 
 export async function decideAction(formData: FormData) {

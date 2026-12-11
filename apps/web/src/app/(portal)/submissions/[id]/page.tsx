@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ClipboardList, Download, MessageSquareText, Paperclip, PencilLine, Undo2 } from "lucide-react";
+import { ArrowLeft, ClipboardList, Download, MessageSquareText, Paperclip, PencilLine, Trash2, Undo2 } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { getMySubmission } from "@/server/services/forms";
 import { formFieldsSchema } from "@/lib/validation";
@@ -11,7 +11,7 @@ import { DynamicForm } from "@/components/dynamic-form";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { resubmitFormAction, withdrawAction } from "../../forms/actions";
+import { resubmitFormAction, withdrawAction, deleteSubmissionAction } from "../../forms/actions";
 
 export const dynamic = "force-dynamic";
 
@@ -36,11 +36,11 @@ export default async function SubmissionDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ resubmitted?: string }>;
+  searchParams: Promise<{ resubmitted?: string; error?: string }>;
 }) {
   const user = await requireUser();
   const { id } = await params;
-  const { resubmitted } = await searchParams;
+  const { resubmitted, error } = await searchParams;
 
   let sub: Awaited<ReturnType<typeof getMySubmission>> | null = null;
   try {
@@ -102,6 +102,20 @@ export default async function SubmissionDetailPage({
                 }
               />
             ) : null}
+            <ConfirmAction
+              action={deleteSubmissionAction}
+              values={{ id: sub.id }}
+              title="Delete this submission permanently?"
+              description="The submission and its full event timeline are removed. This cannot be undone."
+              confirmLabel="Delete"
+              variant="destructive"
+              trigger={
+                <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive">
+                  <Trash2 className="h-4 w-4" />
+                  Delete
+                </Button>
+              }
+            />
           </>
         }
       />
@@ -110,6 +124,13 @@ export default async function SubmissionDetailPage({
         <Alert variant="success">
           <AlertTitle>Corrections resubmitted</AlertTitle>
           <AlertDescription>Your updated request is back with the reviewer.</AlertDescription>
+        </Alert>
+      ) : null}
+
+      {error ? (
+        <Alert variant="destructive">
+          <AlertTitle>Could not complete that action</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
 

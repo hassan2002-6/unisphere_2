@@ -11,11 +11,16 @@ import {
   createAccount,
   importAccountsFromCsv,
   initiateAccountRecovery,
+  nextInstitutionalId,
+  resetUserPassword,
   setAccountActive,
   updateAccountInfo,
 } from "@/server/services/accounts";
 import { removeAvatar, setAvatar } from "@/server/services/profiles";
 import { ServiceError } from "@/server/services/forms";
+import type { AccountActionState } from "@/lib/account-types";
+
+export type { AccountActionState } from "@/lib/account-types";
 
 const ROLES: Role[] = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "ADMIN"];
 
@@ -84,8 +89,6 @@ export async function roleChangeAction(formData: FormData) {
  * (users.manage), validates input, and is recorded in the audit trail.
  */
 
-export type AccountActionState = { ok: boolean; message: string; link?: string };
-
 function text(formData: FormData, key: string): string {
   return String(formData.get(key) ?? "").trim();
 }
@@ -99,11 +102,12 @@ export async function createAccountAction(formData: FormData): Promise<AccountAc
   const me = await requireCapability("users.manage");
   const role = text(formData, "role") as Role;
   const semesterRaw = text(formData, "semester");
+  const email = text(formData, "email").toLowerCase();
 
   try {
     const result = await createAccount(me, {
       name: text(formData, "name"),
-      email: text(formData, "email"),
+      email,
       role: ROLES.includes(role) ? role : "STUDENT",
       department: optional(formData, "department"),
       institutionalId: optional(formData, "institutionalId"),
@@ -113,22 +117,37 @@ export async function createAccountAction(formData: FormData): Promise<AccountAc
       section: optional(formData, "section"),
       designation: optional(formData, "designation"),
       office: optional(formData, "office"),
+      officeHours: optional(formData, "officeHours"),
+      phone: optional(formData, "phone"),
+      personalEmail: optional(formData, "personalEmail"),
+      address: optional(formData, "address"),
+      initialPassword: optional(formData, "initialPassword"),
     });
 
     revalidatePath("/admin/users");
-    const activation = result.activationUrl
-      ? "Hand the holder the activation link below (copy it — it is a secret, single-use and expires in 24 hours); they choose their own password there."
-      : `No activation link could be created${result.activationNote ? ` (${result.activationNote})` : ""}.`;
-    const email =
-      result.invitation === "sent"
-        ? `Clerk invitation created: ${result.invitationNote ?? "pending"}.`
-        : result.invitation === "failed"
-          ? `Clerk invitation failed (${result.invitationNote ?? "unknown error"}) — e-mail delivery depends on the Clerk dashboard settings.`
-          : result.invitationNote ?? "No e-mail invitation was sent.";
+    revalidatePath("/coordinator/students");
+    const message = result.emailDelivery.sent
+      ? `Created ${result.institutionalId} for ${text(formData, "name")}. Credentials emailed to ${email}.`
+      : result.passwordWasSet
+        ? `Created ${result.institutionalId} for ${text(formData, "name")}. Account is active — copy the credentials below.`
+        : `Created ${result.institutionalId} for ${text(formData, "name")}. Use the activation link below to set a password.`;
     return {
       ok: true,
-      message: `Created ${result.institutionalId} for ${text(formData, "name")}. ${activation} ${email}`,
-      link: result.activationUrl,
+      message,
+      credentials: {
+        institutionalId: result.institutionalId,
+        email,
+        name: result.name,
+        role: result.role,
+        passwordSet: result.passwordWasSet,
+        initialPassword: result.initialPassword,
+        loginUrl: result.loginUrl,
+        activationUrl: result.activationUrl,
+        emailSent: result.emailDelivery.sent,
+        emailReason: result.emailDelivery.reason,
+        qrUrl: result.qrUrl,
+        qrDataUrl: result.qrDataUrl,
+      },
     };
   } catch (error) {
     return {
@@ -266,6 +285,49 @@ export async function importAccountsAction(formData: FormData): Promise<AccountA
     return {
       ok: false,
       message: error instanceof ServiceError ? error.message : "Could not import the CSV — check the format.",
+    };
+  }
+}
+
+/** Auto-suggest the next free institutional ID for the chosen role. */
+export async function suggestInstitutionalIdAction(formData: FormData): Promise<string> {
+  await requireCapability("users.manage");
+  const role = text(formData, "role") as Role;
+  const program = text(formData, "program") || "BSCS";
+  const batch = text(formData, "batch") || String(new Date().getFullYear());
+  return nextInstitutionalId(ROLES.includes(role) ? role : "STUDENT", program, batch);
+}
+
+/** Reset a user's Clerk password, e-mail the new credentials + QR card. */
+export async function resetUserPasswordAction(formData: FormData): Promise<AccountActionState> {
+  const me = await requireCapability("users.manage");
+  const userId = text(formData, "userId");
+  try {
+    const result = await resetUserPassword(me, userId);
+    revalidatePath(`/admin/users/${userId}`);
+    return {
+      ok: true,
+      message: result.emailDelivery.sent
+        ? `New password set and emailed via Gmail SMTP to ${result.name}.`
+        : "New password set — account active. Send it via Gmail or copy the credentials below.",
+      credentials: {
+        institutionalId: result.institutionalId,
+        email: result.email ?? "",
+        name: result.name,
+        role: result.role,
+        passwordSet: result.passwordWasSet,
+        initialPassword: result.initialPassword,
+        loginUrl: result.loginUrl,
+        emailSent: result.emailDelivery.sent,
+        emailReason: result.emailDelivery.reason,
+        qrUrl: result.qrUrl,
+        qrDataUrl: result.qrDataUrl,
+      },
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof ServiceError ? error.message : "Could not reset the password.",
     };
   }
 }

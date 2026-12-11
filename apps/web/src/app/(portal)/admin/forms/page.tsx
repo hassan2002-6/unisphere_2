@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { FilePlus2, FileStack, FormInput, Inbox, Paperclip } from "lucide-react";
+import { FilePlus2, FileStack, FormInput, Inbox, Paperclip, Trash2 } from "lucide-react";
 import { requireCapability } from "@/lib/auth";
 import { listAllTemplates, listSubmissionsAdmin } from "@/server/services/forms-admin";
 import { PageHeader } from "@/components/page-header";
+import { ConfirmAction } from "@/components/confirm-action";
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -12,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { saveTemplateAction, toggleTemplateAction } from "./actions";
+import { saveTemplateAction, toggleTemplateAction, deleteTemplateAction, deleteSubmissionAdminAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
@@ -208,6 +209,24 @@ export default async function AdminFormsPage({
                           {t.active ? "Deactivate" : "Activate"}
                         </Button>
                       </form>
+                      <ConfirmAction
+                        action={deleteTemplateAction}
+                        values={{ id: t.id }}
+                        title={`Delete “${t.title}”?`}
+                        description={
+                          t.submissions > 0
+                            ? `This form has ${t.submissions} submission${t.submissions === 1 ? "" : "s"}. Delete those submissions first, or deactivate the template instead.`
+                            : "The template is removed permanently. Any admit-card prerequisite link to it is cleared automatically."
+                        }
+                        confirmLabel="Delete form"
+                        variant="destructive"
+                        trigger={
+                          <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive">
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </Button>
+                        }
+                      />
                     </div>
                   </TableCell>
                 </TableRow>
@@ -286,7 +305,8 @@ export default async function AdminFormsPage({
                     <TableHead>Applicant</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead>Filed</TableHead>
-                    <TableHead className="pr-4 text-right">Document</TableHead>
+                    <TableHead className="text-right">Document</TableHead>
+                    <TableHead className="pr-4 text-right">Delete</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -319,6 +339,22 @@ export default async function AdminFormsPage({
                         ) : (
                           <span className="text-xs text-muted-foreground">—</span>
                         )}
+                      </TableCell>
+                      <TableCell className="pr-4 align-top text-right">
+                        <ConfirmAction
+                          action={deleteSubmissionAdminAction}
+                          values={{ id: s.id }}
+                          title={`Delete ${s.submittedBy.name}'s submission?`}
+                          description="The submission and its full event timeline are permanently removed. This cannot be undone."
+                          confirmLabel="Delete"
+                          variant="destructive"
+                          trigger={
+                            <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive">
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Delete
+                            </Button>
+                          }
+                        />
                       </TableCell>
                     </TableRow>
                   ))}

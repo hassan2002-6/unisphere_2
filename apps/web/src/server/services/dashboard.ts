@@ -60,8 +60,16 @@ const fmtDate = (d: Date) =>
 const fmtDateTime = (d: Date) =>
   d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
+/** Pakistan Standard Time is UTC+05:00 year-round (no DST). */
+const PKT_OFFSET_MS = 5 * 60 * 60 * 1000;
+
+/** Day-of-week index in Asia/Karachi, not the host/Vercel UTC clock. */
+function pktDayIndex(): number {
+  return new Date(Date.now() + PKT_OFFSET_MS).getUTCDay();
+}
+
 function todayKey(): string | null {
-  const idx = new Date().getDay(); // 0 = Sunday
+  const idx = pktDayIndex(); // 0 = Sunday
   return idx === 0 ? null : DAYS[idx - 1];
 }
 
@@ -504,7 +512,7 @@ function daySlots(classes: ScheduleClasses, key: string | null) {
 
 /** Next day (starting `fromOffset` days ahead) that has at least one slot. */
 function nextTeachingDay(classes: ScheduleClasses, fromOffset = 1) {
-  const startIdx = new Date().getDay(); // 0 = Sunday
+  const startIdx = pktDayIndex(); // 0 = Sunday, in Pakistan time
   for (let step = fromOffset; step < fromOffset + 7; step++) {
     const idx = (startIdx + step) % 7;
     if (idx === 0) continue; // Sunday — no classes in the university week

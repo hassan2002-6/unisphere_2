@@ -33,7 +33,7 @@ export default function NotProvisionedPage() {
             <ul className="mt-1.5 list-disc space-y-1 pl-4">
               <li>Ask the FYP Head or coordination office to add your account.</li>
               <li>Or sign in with a provisioned university account.</li>
-              <li>Demo personas use <span className="font-medium text-foreground">@shu.edu.pk</span> addresses.</li>
+              <li>Contact your Course Coordinator or University Administration to provision your University ID.</li>
             </ul>
           </div>
           <div className="flex gap-2">

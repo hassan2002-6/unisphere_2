@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
-import { ServiceError, submitEnrollmentRequest } from "@/server/services/enrollment";
+import { ServiceError, deleteEnrollmentRequest, submitEnrollmentRequest } from "@/server/services/enrollment";
 
 /**
  * Student course-enrollment actions.
@@ -33,4 +33,24 @@ export async function submitEnrollmentAction(formData: FormData): Promise<void> 
     }
     throw error;
   }
+}
+
+/** Student cancels their own PENDING request; items are deleted with it. */
+export async function deleteEnrollmentRequestAction(formData: FormData): Promise<void> {
+  const me = await requireUser();
+  const id = String(formData.get("id") ?? "");
+  if (!id) redirect("/enrollment");
+
+  try {
+    await deleteEnrollmentRequest(me, id);
+  } catch (error) {
+    if (error instanceof ServiceError) {
+      redirect(`/enrollment?error=${encodeURIComponent(error.message)}`);
+    }
+    throw error;
+  }
+
+  revalidatePath("/enrollment");
+  revalidatePath("/coordinator/enrollment");
+  redirect("/enrollment?cancelled=1");
 }

@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/auth";
 import { getScheduleData, minToLabel } from "@/server/services/schedule";
 import { listMyClashReports } from "@/server/services/clash-reports";
 import { PageHeader } from "@/components/page-header";
+import { StudentAiClashAdvisor } from "@/components/student-ai-clash-advisor";
 import { StatCard } from "@/components/stat-card";
 import { EmptyState } from "@/components/empty-state";
 import { StatusBadge } from "@/components/status-badge";
@@ -109,6 +110,8 @@ export default async function ClashReportsPage({
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
+
+      <StudentAiClashAdvisor />
 
       <section aria-label="Clash report summary" className="grid gap-4 sm:grid-cols-2">
         <StatCard

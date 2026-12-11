@@ -134,6 +134,21 @@ export async function setAdmitCardRule(actor: User, input: AdmitCardRuleInput): 
   return toRule(saved);
 }
 
+/** Remove the required-form prerequisite (admin only, capability admitcards.manage). */
+export async function clearAdmitCardPrerequisite(actor: User): Promise<AdmitCardRule> {
+  if (!can(actor.role, "admitcards.manage")) {
+    throw new ServiceError("forbidden", "Not permitted to configure admit cards", 403);
+  }
+  const rule = await getAdmitCardRule();
+  if (!rule.requiredFormKey) return rule;
+  return setAdmitCardRule(actor, {
+    requiredFormKey: null,
+    requireEnrollment: rule.requireEnrollment,
+    feeClearanceEnabled: rule.feeClearanceEnabled,
+    examLabel: rule.examLabel,
+  });
+}
+
 /**
  * Pure eligibility predicate — no database access, so every outcome
  * (missing form, no enrollment, requirements disabled) is unit-testable.

@@ -37,6 +37,53 @@ export async function setFormTemplateActive(actor: User, id: string, active: boo
   return updated;
 }
 
+/**
+ * Delete a form template. Templates with real submissions are protected: the
+ * admin is told to delete those submissions first or deactivate the template.
+ * Any admit-card prerequisite link to this template is cleared in the same
+ * transaction so the singleton rule can never point at a missing form.
+ */
+export async function deleteFormTemplate(actor: User, id: string) {
+  if (!can(actor.role, "forms.manage")) {
+    throw new ServiceError("forbidden", "Not permitted to delete form templates", 403);
+  }
+  const tpl = await prisma.formTemplate.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      key: true,
+      title: true,
+      _count: { select: { submissions: true } },
+    },
+  });
+  if (!tpl) throw new ServiceError("not_found", "Form template not found", 404);
+  if (tpl._count.submissions > 0) {
+    throw new ServiceError(
+      "conflict",
+      `“${tpl.title}” has ${tpl._count.submissions} submission${tpl._count.submissions === 1 ? "" : "s"}. Delete those submissions first, or deactivate the template instead.`,
+      409,
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.admitCardRule.updateMany({
+      where: { requiredFormKey: tpl.key },
+      data: { requiredFormKey: null },
+    });
+    await tx.formTemplate.delete({ where: { id } });
+  });
+
+  await recordAudit({
+    actorId: actor.id,
+    action: "forms.template_delete",
+    entity: "FormTemplate",
+    entityId: id,
+    summary: `Deleted form template “${tpl.title}” (${tpl.key}); admit-card prerequisite link cleared if present`,
+  });
+
+  return { key: tpl.key };
+}
+
 function slugify(input: string) {
   return input
     .toLowerCase()

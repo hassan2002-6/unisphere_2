@@ -131,6 +131,7 @@ export async function getClashReport(): Promise<ClashReport> {
       courseCode: c.courseCode,
       section: c.section,
       semester: c.semester,
+      department: c.department,
     })),
   );
   const exams: ExamLike[] = classes.flatMap((c) =>
@@ -144,6 +145,10 @@ export async function getClashReport(): Promise<ClashReport> {
       hall: e.hall,
       section: c.section,
       facultyId: c.facultyId,
+      term: c.semester,
+      courseCode: c.courseCode,
+      className: c.title,
+      department: c.department,
     })),
   );
 
