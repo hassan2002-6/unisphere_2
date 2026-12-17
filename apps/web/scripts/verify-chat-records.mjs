@@ -172,7 +172,7 @@ async function main() {
       await sleep(250);
     }
     await sleep(600);
-    await b.type("#identifier", "student@shu.edu.pk");
+    await b.type("#identifier", student.registrationNo ?? "S22CSC001");
     await b.type("#password", PASSWORD);
     await sleep(600);
     let signedIn = await waitFor(b, "location.pathname === '/dashboard'", 4);

@@ -54,10 +54,17 @@ function formatStamp(date: Date): string {
 export default async function CoordinatorTimetablePage({
   searchParams,
 }: {
-  searchParams: Promise<{ saved?: string; error?: string }>;
+  searchParams: Promise<{
+    saved?: string;
+    error?: string;
+    programme?: string;
+    semester?: string;
+    section?: string;
+    facultyId?: string;
+  }>;
 }) {
   const user = await requireCapability("timetable.manage");
-  const { saved, error } = await searchParams;
+  const { saved, error, programme = "", semester = "", section = "", facultyId = "" } = await searchParams;
 
   let data: Awaited<ReturnType<typeof getTimetableManagerData>> | null = null;
   let dbError = false;
@@ -74,12 +81,29 @@ export default async function CoordinatorTimetablePage({
     revisions = [];
   }
 
-  const classes = data?.classes ?? [];
+  const allClasses = data?.classes ?? [];
+  const classes = allClasses.filter(
+    (cls) =>
+      (!programme || cls.department === programme) &&
+      (!semester || cls.semester === semester) &&
+      (!section || cls.section === section) &&
+      (!facultyId || cls.facultyId === facultyId),
+  );
+  const hasFilters = Boolean(programme || semester || section || facultyId);
+  const programmeOptions = [...new Set(allClasses.map((c) => c.department))].sort();
+  const semesterOptions = [...new Set(allClasses.map((c) => c.semester))].sort();
+  const sectionOptions = [...new Set(allClasses.map((c) => c.section))].sort();
   const clashCount = data?.clashes.length ?? 0;
   const sessionCount = classes.reduce((sum, c) => sum + c.slots.length, 0);
 
   const tiles: { label: string; value: number | string; hint: string; icon: LucideIcon; tone: StatTone }[] = [
-    { label: "Classes", value: classes.length, hint: "Across all semesters", icon: CalendarDays, tone: "primary" },
+    {
+      label: "Classes",
+      value: classes.length,
+      hint: hasFilters ? `Filtered from ${allClasses.length} visible sections` : "Across all semesters",
+      icon: CalendarDays,
+      tone: "primary",
+    },
     { label: "Weekly sessions", value: sessionCount, hint: `${WINDOW_START / 60}:00 – ${WINDOW_END / 60}:00 teaching window`, icon: CalendarCog, tone: "info" },
     { label: "Rooms in use", value: data?.rooms.length ?? 0, hint: "Distinct rooms booked", icon: DoorOpen, tone: "info" },
     { label: "Active clashes", value: clashCount, hint: clashCount === 0 ? "Grid is clash-free" : "See the clash monitor", icon: AlertTriangle, tone: clashCount > 0 ? "danger" : "success" },
@@ -139,6 +163,91 @@ export default async function CoordinatorTimetablePage({
           <StatCard key={t.label} {...t} />
         ))}
       </section>
+
+      {allClasses.length > 0 ? (
+        <form method="get" className="rounded-xl border bg-card px-5 py-4">
+          <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="tt-programme" className="text-[11px] text-muted-foreground">
+                Programme / department
+              </Label>
+              <select id="tt-programme" name="programme" defaultValue={programme} className={FIELD}>
+                <option value="">All programmes</option>
+                {programmeOptions.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="tt-semester" className="text-[11px] text-muted-foreground">
+                Semester
+              </Label>
+              <select id="tt-semester" name="semester" defaultValue={semester} className={FIELD}>
+                <option value="">All semesters</option>
+                {semesterOptions.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="tt-section" className="text-[11px] text-muted-foreground">
+                Section
+              </Label>
+              <select id="tt-section" name="section" defaultValue={section} className={FIELD}>
+                <option value="">All sections</option>
+                {sectionOptions.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="tt-faculty" className="text-[11px] text-muted-foreground">
+                Faculty
+              </Label>
+              <select id="tt-faculty" name="facultyId" defaultValue={facultyId} className={FIELD}>
+                <option value="">All faculty</option>
+                {(data?.faculty ?? []).map((member) => (
+                  <option key={member.id} value={member.id}>
+                    {member.name}
+                    {member.employeeId ? ` (${member.employeeId})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button type="submit" size="sm" variant="secondary">
+                Apply filters
+              </Button>
+              {hasFilters ? (
+                <Link href="/coordinator/timetable" className="text-xs font-medium text-primary hover:underline">
+                  Clear
+                </Link>
+              ) : null}
+            </div>
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Filter the published schedule by programme, semester, section or faculty. Filters only change what this
+            page lists — they never modify timetable data.
+          </p>
+        </form>
+      ) : null}
+
+      {hasFilters && classes.length === 0 ? (
+        <Card>
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4 text-sm text-muted-foreground">
+            <span>No timetable sections match those filters.</span>
+            <Link href="/coordinator/timetable" className="font-medium text-primary hover:underline">
+              Clear filters
+            </Link>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <details className="rounded-xl border bg-card px-5 py-4">
         <summary className="cursor-pointer text-sm font-semibold">

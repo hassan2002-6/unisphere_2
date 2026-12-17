@@ -136,9 +136,12 @@ async function main() {
   for (const u of users) {
     // A row that never got a Clerk identity cannot sign in — say so instead of
     // pretending the password failed.
+    // Students must sign in with their assigned Student ID, not their email;
+    // staff can use either their University ID or email.
+    const loginAs = u.registrationNo ?? u.employeeId ?? u.email;
     const outcome = u.clerkId.startsWith("pending:")
       ? { result: "BLOCKED", detail: "no authentication account" }
-      : await tryLogin(u.email, i++);
+      : await tryLogin(loginAs, i++);
     const expected = !u.isActive || u.clerkId.startsWith("pending:") ? "BLOCKED" : "PASS";
     const verdict = outcome.result === expected ? "ok" : "mismatch";
     rows.push({

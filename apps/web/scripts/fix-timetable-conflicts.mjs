@@ -50,10 +50,6 @@ async function main() {
 
   // Show the resulting Monday, so the fix is verifiable before it runs.
   const monday = rows.map((r) => ({ code: r.code, start: r.newStart, end: r.newEnd }));
-  const unchanged = [
-    { code: "CS-301", start: 540, end: 660 },
-    { code: "CS-305", start: null, end: null },
-  ];
   console.log("\nResulting Monday for section A:");
   const final = [
     { code: "CS-301", start: 540, end: 660 },

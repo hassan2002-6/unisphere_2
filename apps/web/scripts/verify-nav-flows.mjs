@@ -209,7 +209,7 @@ async function signIn(profileName, port, email, secret, width = 1440) {
 }
 
 /** Wait for location.pathname WITHOUT issuing a navigation (keeps history intact). */
-async function waitPathStarts(cdp, prefix, tries = 120) {
+async function _waitPathStarts(cdp, prefix, tries = 120) {
   for (let i = 0; i < tries; i++) {
     await sleep(250);
     try {

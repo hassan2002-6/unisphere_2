@@ -142,6 +142,9 @@ export default async function Home() {
           </nav>
           <div className="flex items-center gap-2">
             <Show when="signed-out">
+              <Link href="/sign-up" className="hidden text-sm font-medium text-primary hover:underline sm:inline">
+                Register
+              </Link>
               <Button asChild>
                 <Link href="/sign-in">
                   Sign in
@@ -197,6 +200,9 @@ export default async function Home() {
                         Sign in
                         <ArrowRight className="h-4 w-4" />
                       </Link>
+                    </Button>
+                    <Button size="lg" variant="secondary" asChild>
+                      <Link href="/sign-up">Register as a student</Link>
                     </Button>
                     <Button size="lg" variant="outline" asChild>
                       <Link href="#features">See what&apos;s inside</Link>

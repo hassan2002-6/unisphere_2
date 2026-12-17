@@ -246,7 +246,7 @@ async function main() {
   console.log("\n2. The student sees the updated timetable after a fresh login");
   const stu = await launch("student", 9933);
   try {
-    check("student signs in", await signIn(stu, "student@shu.edu.pk"));
+    check("student signs in", await signIn(stu, studentUser.registrationNo ?? "S22CSC001"));
     await stu.send("Page.navigate", { url: `${BASE}/timetable` });
     let text = "";
     for (let i = 0; i < 160; i++) {
@@ -337,10 +337,10 @@ async function main() {
       try {
         // Asserted + retried: a swallowed sign-in here used to look like "the
         // student's exam page is empty", which points at the wrong subsystem.
-        let examStudentIn = await signIn(stuExams, "student@shu.edu.pk");
+        let examStudentIn = await signIn(stuExams, studentUser.registrationNo ?? "S22CSC001");
         for (let attempt = 0; attempt < 2 && !examStudentIn; attempt++) {
           await sleep(3000);
-          examStudentIn = await signIn(stuExams, "student@shu.edu.pk");
+          examStudentIn = await signIn(stuExams, studentUser.registrationNo ?? "S22CSC001");
         }
         check("the exam-page student session is established", examStudentIn, await stuExams.js("location.pathname"));
         if (!examStudentIn) return finish();

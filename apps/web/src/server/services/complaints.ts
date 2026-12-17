@@ -46,10 +46,30 @@ export function isOverdue(c: { dueAt: Date | null; status: string }, now = new D
 }
 
 /** Reference number: CMP-<year>-<seq>, allocated per year with retry on races. */
-async function nextRefNo(db: { complaint: { count: (args: { where: { refNo: { startsWith: string } } }) => Promise<number> } }, year: number): Promise<string> {
+async function nextRefNo(
+  db: {
+    complaint: {
+      findMany: (args: {
+        where: { refNo: { startsWith: string } };
+        select: { refNo: true };
+      }) => Promise<{ refNo: string }[]>;
+    };
+  },
+  year: number,
+): Promise<string> {
   const prefix = `CMP-${year}-`;
-  const count = await db.complaint.count({ where: { refNo: { startsWith: prefix } } });
-  return `${prefix}${String(count + 1).padStart(4, "0")}`;
+  // Use the highest allocated suffix, not row count: deleted records leave
+  // gaps, and count()+1 then collides with an existing higher reference.
+  const rows = await db.complaint.findMany({
+    where: { refNo: { startsWith: prefix } },
+    select: { refNo: true },
+  });
+  let max = 0;
+  for (const row of rows) {
+    const match = /(\d+)\s*$/.exec(row.refNo);
+    if (match) max = Math.max(max, Number.parseInt(match[1], 10));
+  }
+  return `${prefix}${String(max + 1).padStart(4, "0")}`;
 }
 
 export async function listActiveCategories() {

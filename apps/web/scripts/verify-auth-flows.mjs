@@ -28,7 +28,7 @@ const ENV_PATH = resolve(process.cwd(), ".env.local");
 const PROFILE_ROOT = resolve(process.env.TMPDIR || process.env.TEMP || ".", "unisphere-auth-verify");
 const DEMO_PASSWORD = process.env.DEMO_PASSWORD || "UniSphere#Demo2026";
 const STAMP = Date.now().toString().slice(-7);
-const NEW_EMAIL = `activation.probe.${STAMP}@example.org`;
+const NEW_EMAIL = `activation.probe.${STAMP}@shu.edu.pk`;
 const NEW_PASSWORD = `Probe#${STAMP}Aa1`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -181,31 +181,36 @@ async function main() {
     await goto(admin, "/admin/users");
     // The create form sits in a <details>; open it the way an admin would.
     await admin.js(`(() => { const d = [...document.querySelectorAll('details')].find((x) => /create an account/i.test(x.querySelector('summary')?.textContent ?? '')); if (d && !d.open) d.querySelector('summary')?.click(); return true; })()`);
-    const usersBody = await waitForText(admin, "University email");
-    check("the users page renders the create-account form", usersBody.includes("Create account") && usersBody.includes("University email"));
+    const usersBody = await waitForText(admin, "Email (Gmail");
+    check(
+      "the users page renders the create-account form",
+      usersBody.includes("Create account") && usersBody.includes("Email (Gmail"),
+    );
 
     await type(admin, 'input[name="name"]', `Activation Probe ${STAMP}`);
     await type(admin, 'input[name="email"]', NEW_EMAIL);
     await type(admin, 'input[name="department"]', "Computer Science");
-    await type(admin, 'input[name="semester"]', "3");
-    await type(admin, 'input[name="section"]', "A");
     await admin.js(`(() => { const b = [...document.querySelectorAll('button')].find((x) => /create account/i.test(x.textContent)); b?.click(); return true; })()`);
 
     let created = "";
     for (let i = 0; i < 200; i++) {
       await sleep(300);
       created = await admin.js("document.body.innerText");
-      if (created.includes("Done") && created.includes("Created ")) break;
+      if (created.includes("Account credentials") && created.includes("Created ")) break;
     }
     check("the admin gets a success result for the new account", /Created S\d\dCSC\d+/i.test(created) || created.includes("Created "), created.match(/Created [^.]{0,40}/)?.[0] ?? "no success text");
 
     const activationLink = await admin.js(
-      `(() => { const c = [...document.querySelectorAll('code')].map((e) => e.textContent.trim()).find((t) => t.includes('/activate')); return c ?? ''; })()`,
+      `(() => { const a = [...document.querySelectorAll('a')].find((e) => (e.getAttribute('href') ?? '').includes('/activate')); return a?.getAttribute('href') ?? ''; })()`,
     );
     check("the result carries an activation link on UniSphere itself", Boolean(activationLink) && activationLink.startsWith(BASE) && activationLink.includes("/activate"), activationLink ? "link received" : "missing");
+    const initialPassword = await admin.js(
+      `(() => { const dt = [...document.querySelectorAll('dt')].find((e) => /initial password/i.test(e.textContent ?? '')); return dt?.nextElementSibling?.textContent?.trim() ?? ''; })()`,
+    );
 
     const createdUser = await prisma.user.findUnique({ where: { email: NEW_EMAIL } });
     createdUserId = createdUser?.id ?? null;
+    const createdId = createdUser?.registrationNo ?? null;
     check("the account row exists with a linked Clerk identity", Boolean(createdUser) && !createdUser.clerkId.startsWith("pending:"), createdUser ? "linked" : "no row");
 
     // ── 2. Fresh browser: activation link → own password ──────────────────
@@ -214,10 +219,16 @@ async function main() {
       try {
         const url = new URL(activationLink);
         await student.send("Page.navigate", { url: url.toString() });
-        const formBody = await waitForText(student, "Create your password", 200);
-        check("the link opens UniSphere's set-password page", formBody.includes("Create your password"));
+        const formBody = await waitForText(student, "New password", 200);
+        check(
+          "the link opens UniSphere's set-password page",
+          formBody.includes("Set a new password") || formBody.includes("Create your password"),
+        );
         check("the set-password page is on the UniSphere origin", (await student.js("location.origin")) === new URL(BASE).origin);
 
+        if (await student.js("!!document.querySelector('#current')")) {
+          await type(student, "#current", initialPassword);
+        }
         await type(student, "#password", NEW_PASSWORD);
         await type(student, "#confirm", NEW_PASSWORD);
         const enabled = await student.js(
@@ -239,7 +250,7 @@ async function main() {
     // ── 3. The same credentials sign in normally, in a clean browser ──────
     const again = await launch("signin", 9815);
     try {
-      check("the new account signs in with its own password", await signInWithPassword(again, NEW_EMAIL, NEW_PASSWORD));
+      check("the new account signs in with its own password", await signInWithPassword(again, createdId, NEW_PASSWORD));
       const body = await again.js("document.body.innerText");
       check("the new account gets the student portal (role-based redirect)", /Student Portal|Student ·/i.test(body));
     } finally {
@@ -270,7 +281,7 @@ async function main() {
     const stu = await launch("student", 9821);
     let issueRef = "";
     try {
-      check("the demo student signs in", await signInWithPassword(stu, "student@shu.edu.pk", DEMO_PASSWORD));
+      check("the demo student signs in", await signInWithPassword(stu, "S22CSC001", DEMO_PASSWORD));
       await goto(stu, "/issues");
       const listBody = await waitForText(stu, "Raise an issue");
       // The database may hold zero issues (a freshly cleaned demo), so the check is
@@ -322,7 +333,7 @@ async function main() {
     if (createdIssueId) {
       const verify = await launch("verify", 9825);
       try {
-        await signInWithPassword(verify, "student@shu.edu.pk", DEMO_PASSWORD);
+        await signInWithPassword(verify, "S22CSC001", DEMO_PASSWORD);
         await goto(verify, `/issues/${createdIssueId}`);
         const body = await waitForText(verify, "Resolution");
         check("the student sees the resolution and status", body.includes("Resolution") && /Resolved/i.test(body));

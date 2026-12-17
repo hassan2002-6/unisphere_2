@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto";
 import { prisma } from "@/lib/db";
 import type { Role, User } from "@unisphere/db";
 import { can } from "@/lib/rbac";
+import { STUDENT_PROGRAM_DEPARTMENTS } from "@/lib/student-programs";
 import { activationPath, appBaseUrl } from "@/lib/app-url";
 import { recordAudit } from "./audit";
 import { ServiceError } from "./forms";
@@ -10,6 +11,7 @@ import {
   clerkConfigured,
   createClerkSignInToken,
   createClerkUser,
+  deleteClerkUser,
   findClerkUserByEmail,
   getClerkAuthSummary,
   setClerkBanned,
@@ -240,6 +242,227 @@ export function validateCreateAccountInput(name: string, email: string): string 
   if (name.trim().length < 3) return "Enter the full name";
   if (!EMAIL_RE.test(email.trim().toLowerCase())) return "Enter a valid email address";
   return null;
+}
+
+/**
+ * Academic options offered by the public student-registration workflow. The
+ * department is not a free-text privilege field: it is derived from the
+ * selected programme so every profile is internally consistent.
+ */
+export { STUDENT_PROGRAM_DEPARTMENTS } from "@/lib/student-programs";
+
+export const STUDENT_REGISTRATION_NO_RE = /^S\d{2}[A-Z]{2,4}\d{3}$/;
+const UNIVERSITY_EMAIL_RE = /^[^\s@]+@shu\.edu\.pk$/i;
+const STRONG_PASSWORD_RE = /[a-z]/;
+
+export type StudentRegistrationInput = {
+  name: string;
+  email: string;
+  registrationNo: string;
+  department: string;
+  program: string;
+  batch: string;
+  semester: number;
+  section: string;
+  password: string;
+  confirmPassword?: string;
+  phone?: string;
+  personalEmail?: string;
+  address?: string;
+};
+
+/**
+ * Pure validation shared by the registration route and unit tests. The role is
+ * never accepted from the caller — self-registration always creates STUDENT.
+ */
+export function validateStudentRegistration(input: StudentRegistrationInput): string | null {
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+  const registrationNo = input.registrationNo.trim().toUpperCase();
+  const program = input.program.trim();
+  const department = input.department.trim();
+  const batch = input.batch.trim();
+  const section = input.section.trim().toUpperCase();
+
+  if (name.length < 3) return "Enter your full name (at least 3 characters).";
+  if (!UNIVERSITY_EMAIL_RE.test(email)) return "Use your Salim Habib University email address (@shu.edu.pk).";
+  if (!STUDENT_REGISTRATION_NO_RE.test(registrationNo)) {
+    return "Enter your university Student ID in the format S26CSC001.";
+  }
+  if (!STUDENT_PROGRAM_DEPARTMENTS[program]) return "Choose a valid programme.";
+  if (department !== STUDENT_PROGRAM_DEPARTMENTS[program]) {
+    return "Choose the department that offers your programme.";
+  }
+  if (!/^20\d{2}$/.test(batch) || Number(batch) > new Date().getFullYear() + 1) {
+    return "Enter a valid four-digit batch year.";
+  }
+  if (!Number.isInteger(input.semester) || input.semester < 1 || input.semester > 8) {
+    return "Choose a semester between 1 and 8.";
+  }
+  if (!/^[A-C]$/.test(section)) return "Choose section A, B or C.";
+  if (input.password.length < 15) return "Your password must be at least 15 characters long.";
+  if (!STRONG_PASSWORD_RE.test(input.password) || !/\d/.test(input.password) || !/[A-Z]/.test(input.password)) {
+    return "Include at least one uppercase letter, one lowercase letter and one number in your password.";
+  }
+  if (input.confirmPassword !== undefined && input.password !== input.confirmPassword) {
+    return "The two passwords do not match.";
+  }
+  if (input.phone && !/^[+\d][\d\s\-()]{6,20}$/.test(input.phone.trim())) {
+    return "Enter a valid phone number or leave it blank.";
+  }
+  if (input.personalEmail && !EMAIL_RE.test(input.personalEmail.trim().toLowerCase())) {
+    return "Enter a valid personal email address or leave it blank.";
+  }
+  return null;
+}
+
+export type StudentRegistrationResult = {
+  userId: string;
+  name: string;
+  email: string;
+  institutionalId: string;
+  loginUrl: string;
+  emailDelivery: { sent: boolean; reason?: string };
+};
+
+/**
+ * Public, self-service student registration. Unlike createAccount (an admin
+ * action), this always creates a STUDENT row, never accepts a role or employee
+ * ID, and rolls back both Clerk and Neon if either side fails.
+ */
+export async function registerStudentAccount(input: StudentRegistrationInput): Promise<StudentRegistrationResult> {
+  if (!clerkConfigured()) {
+    throw new ServiceError("not_configured", "Student registration is not configured on this deployment yet.", 503);
+  }
+  const invalid = validateStudentRegistration(input);
+  if (invalid) throw new ServiceError("validation_error", invalid, 422);
+
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+  const registrationNo = input.registrationNo.trim().toUpperCase();
+  const program = input.program.trim();
+  const department = STUDENT_PROGRAM_DEPARTMENTS[program];
+  const batch = input.batch.trim();
+  const section = input.section.trim().toUpperCase();
+
+  const activeDepartment = await prisma.department.findFirst({
+    where: { name: department, isActive: true },
+    select: { id: true },
+  });
+  if (!activeDepartment) {
+    throw new ServiceError("validation_error", "That department is not currently accepting registrations.", 422);
+  }
+
+  const [existingEmail, existingId, existingClerk] = await Promise.all([
+    prisma.user.findUnique({ where: { email }, select: { id: true } }),
+    prisma.user.findFirst({
+      where: { registrationNo: { equals: registrationNo, mode: "insensitive" } },
+      select: { id: true },
+    }),
+    findClerkUserByEmail(email),
+  ]);
+  if (existingEmail || existingClerk) {
+    throw new ServiceError("duplicate", "An account with this email already exists. Sign in or contact the coordination office.", 409);
+  }
+  if (existingId) {
+    throw new ServiceError("duplicate", `Student ID ${registrationNo} is already registered. Check it or contact the coordination office.`, 409);
+  }
+
+  const base = await appBaseUrl();
+  const loginUrl = `${base}/sign-in`;
+  let user: User | null = null;
+  try {
+    user = await prisma.user.create({
+      data: {
+        clerkId: `pending:${crypto.randomUUID()}`,
+        email,
+        name,
+        role: "STUDENT",
+        department,
+        registrationNo,
+        ...buildAccountProfileData({
+          name,
+          email,
+          role: "STUDENT",
+          program,
+          batch,
+          semester: input.semester,
+          section,
+          phone: input.phone,
+          personalEmail: input.personalEmail,
+          address: input.address,
+        }),
+      },
+    });
+  } catch (error) {
+    if ((error as { code?: string }).code === "P2002") {
+      throw new ServiceError("duplicate", "An account with this email or Student ID already exists.", 409);
+    }
+    throw new ServiceError("database_error", "Could not create your student record. Try again.", 500);
+  }
+  if (!user) throw new ServiceError("database_error", "Could not create your student record. Try again.", 500);
+
+  let clerkId: string | null = null;
+  try {
+    const created = await createClerkUser(email, name, input.password);
+    clerkId = created.id;
+    await prisma.user.update({ where: { id: user.id }, data: { clerkId } });
+    await setClerkBypassClientTrust(clerkId).catch(() => {});
+
+    let activationUrl: string | undefined;
+    try {
+      const token = await createClerkSignInToken(clerkId, 24 * 3600);
+      activationUrl = `${base}${activationPath(token)}`;
+    } catch {
+      // The chosen password already works; activation is an optional fallback.
+    }
+
+    const qr = await buildQrCard(
+      { id: user.id, role: user.role, registrationNo: user.registrationNo, employeeId: user.employeeId },
+      base,
+    );
+    const emailDelivery = await sendWelcomeEmail({
+      to: email,
+      name,
+      role: user.role,
+      institutionalId: registrationNo,
+      initialPassword: input.password,
+      loginUrl,
+      activationUrl,
+      qrUrl: qr.url,
+      qrPng: qr.png,
+    });
+    await recordAudit({
+      actorId: user.id,
+      action: "account.register",
+      entity: "User",
+      entityId: user.id,
+      summary: `Self-registered STUDENT account ${registrationNo} (${email})`,
+      meta: { role: "STUDENT", institutionalId: registrationNo, emailed: emailDelivery.sent },
+    });
+    return {
+      userId: user.id,
+      name,
+      email,
+      institutionalId: registrationNo,
+      loginUrl,
+      emailDelivery,
+    };
+  } catch (error) {
+    if (clerkId) await deleteClerkUser(clerkId).catch(() => {});
+    await prisma.user.delete({ where: { id: user.id } }).catch(() => {});
+    if (error instanceof ServiceError) throw error;
+    if (error instanceof ClerkAdminError) {
+      if (/already|exist|duplicate/i.test(error.message)) {
+        throw new ServiceError("duplicate", "An account with this email already exists. Sign in instead.", 409);
+      }
+      if (isPasswordPolicyError(error)) {
+        throw new ServiceError("validation_error", "Clerk rejected that password — use a stronger password of at least 15 characters.", 422);
+      }
+      throw new ServiceError("clerk_error", "The authentication service could not create your account. Try again shortly.", 502);
+    }
+    throw new ServiceError("registration_failed", "Could not complete registration. Try again.", 500);
+  }
 }
 
 export type AccountProfilePayload = {

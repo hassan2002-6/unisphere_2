@@ -501,7 +501,7 @@ export async function saveSlot(user: User, input: SaveSlotInput, note?: string |
       await notifyUser(e.studentId, { type: "ANNOUNCEMENT", ...notice, link: "/timetable" }, tx);
     }
     return { saved };
-  });
+  }, { timeout: 20_000, maxWait: 10_000 });
 
   await recordAudit({
     actorId: user.id,
@@ -568,7 +568,7 @@ export async function deleteSlot(user: User, id: string, note?: string | null) {
     for (const e of enrolled) {
       await notifyUser(e.studentId, { type: "ANNOUNCEMENT", ...notice, link: "/timetable" }, tx);
     }
-  });
+  }, { timeout: 20_000, maxWait: 10_000 });
 
   await recordAudit({
     actorId: user.id,
@@ -889,7 +889,7 @@ export async function revertToRevision(user: User, revisionId: string, note?: st
       message: `Reverted “${revision.label}” — ${total} session change${total === 1 ? "" : "s"} rolled back and the affected courses were notified.`,
       restored: counts,
     } satisfies RevertSummary;
-  });
+  }, { timeout: 20_000, maxWait: 10_000 });
 
   if (summary.applied) {
     await recordAudit({

@@ -291,11 +291,13 @@ export function SignInForm() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-[13px]">
+            <div className="flex items-center justify-between gap-3 text-[13px]">
               <a href="/forgot-password" className="font-medium text-primary hover:underline">
                 Forgot password?
               </a>
-              <span className="text-muted-foreground">Accounts are issued by the university</span>
+              <a href="/sign-up" className="font-medium text-primary hover:underline">
+                New student? Register
+              </a>
             </div>
 
             <Button type="submit" className="w-full" disabled={busy}>
@@ -312,6 +314,11 @@ export function SignInForm() {
 
       <p className="mt-6 text-center text-xs text-muted-foreground">
         One sign-in for every role — each lands on its own dashboard.
+        <br />
+        New student?{" "}
+        <a href="/sign-up" className="font-medium text-primary hover:underline">
+          Create your UniSphere account
+        </a>
         <br />
         Trouble signing in? Contact the coordination office.
       </p>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { detectAllClashes, minLabel, type ExamLike, type SlotLike } from "@/server/clash";
-import { validateSelection, MAX_CREDITS_PER_REQUEST } from "@/server/services/enrollment";
+import { validateSelection } from "@/server/services/enrollment";
 
 /**
  * The clash detector must report genuine overlaps and stay silent otherwise.

@@ -85,7 +85,7 @@ function describeExam(exam: ExamRow, now = new Date()): string {
   // The exam's title may already start with its own code ("CS-301 Data
   // Structures…"), so strip it before prefixing, or the answer reads
   // "CS-301 CS-301 Data Structures".
-  const title = exam.courseTitle.replace(new RegExp(`^${exam.courseCode}\s*`), "");
+  const title = exam.courseTitle.replace(new RegExp(`^${exam.courseCode} *`), "");
   return `${exam.courseCode} ${title} (Section ${exam.section}) on ${formatExamDate(exam.date)}, ${minToLabel(
     exam.startMin,
   )}–${minToLabel(exam.endMin)} in ${exam.hall ?? "hall TBA"} — ${relativeDays(exam.date, now)}`;
