@@ -21,9 +21,9 @@ export default function AccountDisabledPage() {
             <UserX className="h-5.5 w-5.5" />
           </span>
           <div className="space-y-1.5">
-            <CardTitle>Account deactivated</CardTitle>
+            <CardTitle>Account suspended</CardTitle>
             <CardDescription>
-              This account has been deactivated and cannot access the portal. Records stay archived — nothing was
+              This account is suspended or deactivated and cannot access the portal. Records stay archived — nothing was
               deleted.
             </CardDescription>
           </div>

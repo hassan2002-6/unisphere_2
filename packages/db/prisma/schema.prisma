@@ -19,6 +19,12 @@ enum Role {
   ADMIN
 }
 
+enum AccountStatus {
+  PENDING_ACTIVATION
+  ACTIVE
+  SUSPENDED
+}
+
 enum FormStatus {
   SUBMITTED
   UNDER_REVIEW
@@ -124,6 +130,9 @@ model User {
   registrationNo String?
   employeeId     String?
   isActive       Boolean  @default(true)
+  accountStatus  AccountStatus @default(ACTIVE)
+  activatedAt    DateTime?
+  qrVersion      Int      @default(0)
   createdAt      DateTime @default(now())
   avatarMime     String?
   avatarData     Bytes?

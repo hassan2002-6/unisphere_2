@@ -8,7 +8,6 @@ import { NextResponse } from "next/server";
 const isPublicRoute = createRouteMatcher([
   "/",
   "/sign-in(.*)",
-  "/sign-up(.*)",
   "/qr-login(.*)",
   "/activate(.*)",
   "/forgot-password(.*)",

@@ -24,7 +24,7 @@ import { deleteClerkUser, findClerkUserByEmail } from "../src/server/clerk-admin
 
 const BASE = (process.env.BASE || "http://localhost:3000").replace(/\/+$/, "");
 const PREFIX = `e2e.${Date.now()}.`;
-const ROLES = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD"];
+const ROLES = ["STUDENT", "FACULTY", "COORDINATOR", "FYP_HEAD", "ADMIN"];
 
 const results = [];
 const created = [];
@@ -119,7 +119,15 @@ async function main() {
 
   for (const role of ROLES) {
     const prefix =
-      role === "STUDENT" ? "S26CSC" : role === "FACULTY" ? "FAC" : role === "COORDINATOR" ? "COORD" : "FYP";
+      role === "STUDENT"
+        ? "S26CSC"
+        : role === "FACULTY"
+          ? "FAC"
+          : role === "COORDINATOR"
+            ? "COORD"
+            : role === "FYP_HEAD"
+              ? "FYP"
+              : "ADMIN";
     const institutionalId = await uniqueInstitutionalId(prefix);
     const email = `${PREFIX}${role.toLowerCase()}@shu.edu.pk`;
     created.push({ role, email, institutionalId });
@@ -142,7 +150,7 @@ async function main() {
         designation: role === "STUDENT" ? undefined : "Assistant Professor — AI/ML",
         office: role === "STUDENT" ? undefined : "F-210",
         officeHours: role === "STUDENT" ? undefined : "Mon–Thu, 11:00–13:00",
-        initialPassword: `SHU@E2e${Math.floor(Math.random() * 90 + 10)}a`,
+        initialPassword: `SHU@E2eProbe${Math.floor(Math.random() * 90 + 10)}Aa1`,
         skipInvitation: true,
       });
       row.userId = result.userId;
@@ -222,49 +230,60 @@ async function main() {
     }
   }
 
-  const qrRow = created.find((row) => row.userId);
-  if (!qrRow?.userId) {
-    fail("QR generation", "no created user");
-  } else {
+  for (const qrRow of created) {
+    if (!qrRow?.userId) {
+      fail("QR generation", "no created user");
+      continue;
+    }
     try {
       const qr = await buildQrCard(
-        { id: qrRow.userId, role: qrRow.role, registrationNo: qrRow.role === "STUDENT" ? qrRow.institutionalId : null, employeeId: qrRow.role === "STUDENT" ? null : qrRow.institutionalId },
+        {
+          id: qrRow.userId,
+          role: qrRow.role,
+          registrationNo: qrRow.role === "STUDENT" ? qrRow.institutionalId : null,
+          employeeId: qrRow.role === "STUDENT" ? null : qrRow.institutionalId,
+          qrVersion: 0,
+        },
         BASE,
       );
       const png = PNG.sync.read(qr.png);
       const decoded = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
-      check("QR PNG decodes with jsqr", decoded?.data === qr.url, decoded?.data ? "URL matches" : "no QR found");
+      check(`QR PNG decodes with jsqr (${qrRow.role})`, decoded?.data === qr.url, decoded?.data ? "URL matches" : "no QR found");
+      const payload = JSON.parse(Buffer.from(qr.token.split(".")[0], "base64url").toString("utf8"));
+      check(`QR token carries no plaintext password/email for ${qrRow.role}`, Object.keys(payload).sort().join(",") === "exp,uid,v,ver");
 
       const response = await fetchNoThrow(`${BASE}/qr-login?t=${encodeURIComponent(qr.token)}`);
       const location = response.headers.get("location") ?? "";
       const responseText = await response.text();
       check(
-        "GET /qr-login returns Clerk ticket redirect",
+        `GET /qr-login returns Clerk ticket redirect (${qrRow.role})`,
         [302, 307].includes(response.status) &&
           location.includes("/sign-in?__clerk_ticket=") &&
           location.includes("qr=1"),
-        `${response.status} ${location.slice(0, 100)}${response.status === 200 ? ` | ${responseText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 400)}` : ""}`,
+        `${response.status} ${location.slice(0, 100)}${response.status === 200 ? ` | ${responseText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 300)}` : ""}`,
       );
 
-      const tampered = `${qr.token.slice(0, -1)}${qr.token.endsWith("A") ? "B" : "A"}`;
-      const bad = await fetchNoThrow(`${BASE}/qr-login?t=${encodeURIComponent(tampered)}`);
-      const badText = await bad.text();
-      check("Tampered QR rejected cleanly", bad.status === 200 && badText.includes("Quick login unavailable"));
+      if (qrRow.role === "STUDENT") {
+        const tampered = `${qr.token.slice(0, -1)}${qr.token.endsWith("A") ? "B" : "A"}`;
+        const bad = await fetchNoThrow(`${BASE}/qr-login?t=${encodeURIComponent(tampered)}`);
+        const badText = await bad.text();
+        check("Tampered QR rejected cleanly", bad.status === 200 && badText.includes("Quick login unavailable"));
 
-      const disabled = await prisma.user.update({
-        where: { id: qrRow.userId },
-        data: { isActive: false },
-        select: { isActive: true },
-      });
-      check("Temporary user disabled for QR test", disabled.isActive === false);
-      const disabledResponse = await fetchNoThrow(`${BASE}/qr-login?t=${encodeURIComponent(qr.token)}`);
-      const disabledText = await disabledResponse.text();
-      check(
-        "Disabled account rejected on /qr-login",
-        disabledResponse.status === 200 && disabledText.includes("deactivated"),
-      );
+        const disabled = await prisma.user.update({
+          where: { id: qrRow.userId },
+          data: { isActive: false, accountStatus: "SUSPENDED" },
+          select: { isActive: true, accountStatus: true },
+        });
+        check("Temporary user suspended for QR test", disabled.isActive === false && disabled.accountStatus === "SUSPENDED");
+        const disabledResponse = await fetchNoThrow(`${BASE}/qr-login?t=${encodeURIComponent(qr.token)}`);
+        const disabledText = await disabledResponse.text();
+        check(
+          "Suspended account rejected on /qr-login",
+          disabledResponse.status === 200 && /suspended/i.test(disabledText),
+        );
+      }
     } catch (error) {
-      fail("QR E2E flow", error instanceof Error ? error.message : String(error));
+      fail(`QR E2E flow (${qrRow.role})`, error instanceof Error ? error.message : String(error));
     }
   }
 

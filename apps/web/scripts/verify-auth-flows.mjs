@@ -21,6 +21,7 @@ import { readFileSync, rmSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { prisma } from "@unisphere/db";
+import { buildQrCard } from "../src/server/qr-auth";
 
 const BASE = (process.env.BASE || "http://localhost:3000").replace(/\/$/, "");
 const CHROME = process.env.CHROME_PATH || "C:/Program Files/Google/Chrome/Application/chrome.exe";
@@ -30,6 +31,7 @@ const DEMO_PASSWORD = process.env.DEMO_PASSWORD || "UniSphere#Demo2026";
 const STAMP = Date.now().toString().slice(-7);
 const NEW_EMAIL = `activation.probe.${STAMP}@shu.edu.pk`;
 const NEW_PASSWORD = `Probe#${STAMP}Aa1`;
+const NEW_PASSWORD_2 = `Probe2#${STAMP}Aa1`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
@@ -186,6 +188,8 @@ async function main() {
       "the users page renders the create-account form",
       usersBody.includes("Create account") && usersBody.includes("Email (Gmail"),
     );
+    const hasPasswordField = await admin.js("!!document.querySelector('input[name=\"initialPassword\"]')");
+    check("public/self password entry is not offered to the administrator", hasPasswordField === false);
 
     await type(admin, 'input[name="name"]', `Activation Probe ${STAMP}`);
     await type(admin, 'input[name="email"]', NEW_EMAIL);
@@ -196,22 +200,51 @@ async function main() {
     for (let i = 0; i < 200; i++) {
       await sleep(300);
       created = await admin.js("document.body.innerText");
-      if (created.includes("Account credentials") && created.includes("Created ")) break;
+      if (created.includes("Account activation details") && created.includes("Created ")) break;
     }
-    check("the admin gets a success result for the new account", /Created S\d\dCSC\d+/i.test(created) || created.includes("Created "), created.match(/Created [^.]{0,40}/)?.[0] ?? "no success text");
+    check("the admin gets a success result for the new account", /Created S\d\dCSC\d+/i.test(created) || created.includes("Created "), created.match(/Created [^.]{0,60}/)?.[0] ?? "no success text");
+    check("the result clearly shows Pending Activation", /Pending Activation/i.test(created));
+    check("the result truthfully reports that email was not sent when SMTP is absent", /Email was NOT sent/i.test(created) || /Email sent/i.test(created));
 
-    const activationLink = await admin.js(
+    let activationLink = await admin.js(
       `(() => { const a = [...document.querySelectorAll('a')].find((e) => (e.getAttribute('href') ?? '').includes('/activate')); return a?.getAttribute('href') ?? ''; })()`,
     );
     check("the result carries an activation link on UniSphere itself", Boolean(activationLink) && activationLink.startsWith(BASE) && activationLink.includes("/activate"), activationLink ? "link received" : "missing");
-    const initialPassword = await admin.js(
-      `(() => { const dt = [...document.querySelectorAll('dt')].find((e) => /initial password/i.test(e.textContent ?? '')); return dt?.nextElementSibling?.textContent?.trim() ?? ''; })()`,
-    );
+    const qrBefore = await admin.js("!!document.querySelector('img[alt^=\"Quick-login QR code\"]')");
+    check("no QR quick-login card is issued before activation", qrBefore === false);
 
     const createdUser = await prisma.user.findUnique({ where: { email: NEW_EMAIL } });
     createdUserId = createdUser?.id ?? null;
     const createdId = createdUser?.registrationNo ?? null;
-    check("the account row exists with a linked Clerk identity", Boolean(createdUser) && !createdUser.clerkId.startsWith("pending:"), createdUser ? "linked" : "no row");
+    check(
+      "the account row exists as PENDING_ACTIVATION with a linked Clerk identity and no password",
+      Boolean(createdUser) &&
+        !createdUser.clerkId.startsWith("pending:") &&
+        createdUser.accountStatus === "PENDING_ACTIVATION" &&
+        createdUser.isActive === false,
+      createdUser ? `${createdUser.accountStatus}${createdUser.isActive ? " active" : " inactive"}` : "no row",
+    );
+
+    // ── 1b. Admin resend activation from the account page ────────────────
+    if (createdUserId) {
+      await goto(admin, `/admin/users/${createdUserId}`);
+      const detailBody = await waitForText(admin, "Resend activation email", 200);
+      check("the admin account page shows Pending activation and a resend control", /Pending activation/i.test(detailBody) && detailBody.includes("Resend activation email"));
+      await admin.js(`(() => { const b = [...document.querySelectorAll('button')].find((x) => /resend activation email/i.test(x.textContent)); b?.click(); return true; })()`);
+      const resendBody = await waitForText(admin, "Fresh single-use activation link issued", 200);
+      const freshLink = await admin.js(
+        `(() => [...document.querySelectorAll('code')].map((e) => e.textContent?.trim() ?? '').find((t) => t.includes('/activate')) ?? '')()`,
+      );
+      check(
+        "Resend activation issues a fresh UniSphere link and reports SMTP honestly",
+        resendBody.includes("Fresh single-use activation link issued") &&
+          /Email was NOT sent/i.test(resendBody) &&
+          freshLink.startsWith(BASE) &&
+          freshLink.includes("/activate"),
+        freshLink ? "fresh link issued" : "no link",
+      );
+      if (freshLink.startsWith(BASE)) activationLink = freshLink;
+    }
 
     // ── 2. Fresh browser: activation link → own password ──────────────────
     if (activationLink) {
@@ -221,14 +254,12 @@ async function main() {
         await student.send("Page.navigate", { url: url.toString() });
         const formBody = await waitForText(student, "New password", 200);
         check(
-          "the link opens UniSphere's set-password page",
-          formBody.includes("Set a new password") || formBody.includes("Create your password"),
+          "the link opens UniSphere's create-password page",
+          formBody.includes("Create your password"),
         );
+        check("the link did not show a password-replace form for the new account", formBody.includes("Set a new password") === false);
         check("the set-password page is on the UniSphere origin", (await student.js("location.origin")) === new URL(BASE).origin);
 
-        if (await student.js("!!document.querySelector('#current')")) {
-          await type(student, "#current", initialPassword);
-        }
         await type(student, "#password", NEW_PASSWORD);
         await type(student, "#confirm", NEW_PASSWORD);
         const enabled = await student.js(
@@ -238,10 +269,73 @@ async function main() {
         await student.js(`(() => { [...document.querySelectorAll('button')].find((x) => /save password/i.test(x.textContent))?.click(); return true; })()`);
         const doneBody = await waitForText(student, "Your password is set", 200);
         check("the password is saved for the account holder", doneBody.includes("Your password is set"));
+        const activatedRow = await prisma.user.findUnique({ where: { email: NEW_EMAIL }, select: { accountStatus: true, isActive: true, activatedAt: true } });
+        check(
+          "the database flips to ACTIVE only after the holder sets a password",
+          activatedRow?.accountStatus === "ACTIVE" && activatedRow.isActive === true && Boolean(activatedRow.activatedAt),
+          activatedRow?.accountStatus ?? "missing",
+        );
 
         await student.js(`(() => { [...document.querySelectorAll('button')].find((x) => /continue to my dashboard/i.test(x.textContent))?.click(); return true; })()`);
         const dash = await waitPathNot(student, "/activate", 200);
         check("the new account lands on the student dashboard", dash === "/dashboard", dash);
+        await goto(student, "/profile");
+        const profileBody = await waitForText(student, "Change password", 200);
+        check("the activated student has a QR login card on My Profile", profileBody.includes("UniSphere quick-login card"));
+        check("the activated student has a Change password option on My Profile", /Change password/i.test(profileBody));
+        check("the profile offers QR regeneration/revocation", /Regenerate \/ revoke old QR card/i.test(profileBody));
+
+        const beforeQr = await prisma.user.findUnique({ where: { email: NEW_EMAIL }, select: { id: true, role: true, registrationNo: true, employeeId: true, qrVersion: true } });
+        if (beforeQr) {
+          const oldCard = await buildQrCard(
+            { id: beforeQr.id, role: beforeQr.role, registrationNo: beforeQr.registrationNo, employeeId: beforeQr.employeeId, qrVersion: beforeQr.qrVersion },
+            BASE,
+          );
+          const oldResponse = await fetch(`${BASE}/qr-login?t=${encodeURIComponent(oldCard.token)}`, { redirect: "manual" });
+          check("the student's current QR card starts a quick-login redirect", [302, 307].includes(oldResponse.status) && (oldResponse.headers.get("location") ?? "").includes("/sign-in?__clerk_ticket="));
+
+          // Wait for React hydration, then submit the server-action form directly.
+          await sleep(2000);
+          for (let i = 0; i < 80; i++) {
+            const ready = await student.js(
+              `(() => { const f = [...document.querySelectorAll('form')].find((x) => { const t = (x.innerText ?? '').toLowerCase(); return t.includes('regenerate') && t.includes('revoke old qr card'); }); const b = f ? f.querySelector('button[type="submit"]') : null; return Boolean(b && !b.disabled); })()`,
+            );
+            if (ready) break;
+            await sleep(250);
+          }
+          await student
+            .js(
+              `(() => { const f = [...document.querySelectorAll('form')].find((x) => { const t = (x.innerText ?? '').toLowerCase(); return t.includes('regenerate') && t.includes('revoke old qr card'); }); if (!f) return false; f.requestSubmit(); return true; })()`,
+            )
+            .catch(() => {});
+          const regenBody = await waitForText(student, "QR card regenerated", 200);
+          const afterQr = await prisma.user.findUnique({ where: { email: NEW_EMAIL }, select: { qrVersion: true } });
+          check("regenerating the QR card increments its server-side version", regenBody.includes("QR card regenerated") && (afterQr?.qrVersion ?? 0) === beforeQr.qrVersion + 1);
+
+          const revokedResponse = await fetch(`${BASE}/qr-login?t=${encodeURIComponent(oldCard.token)}`, { redirect: "manual" });
+          const revokedText = await revokedResponse.text();
+          check("the old QR card is revoked immediately after regeneration", revokedResponse.status === 200 && revokedText.includes("has been revoked"));
+
+          if (afterQr) {
+            const newCard = await buildQrCard(
+              { id: beforeQr.id, role: beforeQr.role, registrationNo: beforeQr.registrationNo, employeeId: beforeQr.employeeId, qrVersion: afterQr.qrVersion },
+              BASE,
+            );
+            const newResponse = await fetch(`${BASE}/qr-login?t=${encodeURIComponent(newCard.token)}`, { redirect: "manual" });
+            check("the fresh QR card works after regeneration", [302, 307].includes(newResponse.status) && (newResponse.headers.get("location") ?? "").includes("/sign-in?__clerk_ticket="));
+          }
+        }
+
+        await type(student, "#current-password", NEW_PASSWORD);
+        await type(student, "#new-password", NEW_PASSWORD_2);
+        await type(student, "#confirm-password", NEW_PASSWORD_2);
+        const changeEnabled = await student.js(
+          `(() => { const b = [...document.querySelectorAll('button')].find((x) => /change password/i.test(x.textContent) && x.type === 'submit'); return !!b && !b.disabled; })()`,
+        );
+        check("the Change password form enables once rules and confirmation match", changeEnabled === true);
+        await student.js(`(() => { [...document.querySelectorAll('button')].find((x) => /change password/i.test(x.textContent) && x.type === 'submit')?.click(); return true; })()`);
+        const changedBody = await waitForText(student, "Password changed", 240).catch(() => "");
+        check("the student can change their own password through Clerk", changedBody.includes("Password changed"));
       } finally {
         student.kill();
       }
@@ -250,7 +344,7 @@ async function main() {
     // ── 3. The same credentials sign in normally, in a clean browser ──────
     const again = await launch("signin", 9815);
     try {
-      check("the new account signs in with its own password", await signInWithPassword(again, createdId, NEW_PASSWORD));
+      check("the new account signs in with its own changed password", await signInWithPassword(again, createdId, NEW_PASSWORD_2));
       const body = await again.js("document.body.innerText");
       check("the new account gets the student portal (role-based redirect)", /Student Portal|Student ·/i.test(body));
     } finally {

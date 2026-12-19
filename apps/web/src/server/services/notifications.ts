@@ -25,7 +25,8 @@ export async function notifyUser(userId: string, input: NotifyInput, db: Db = pr
 
 /** Everyone holding a role (e.g. faculty review queue, FYP submit → FYP_HEAD). */
 export async function notifyRole(role: Role, input: NotifyInput, db: Db = prisma) {
-  const users = await db.user.findMany({ where: { role }, select: { id: true } });
+  // Pending/suspended accounts must not receive fan-out notifications.
+  const users = await db.user.findMany({ where: { role, isActive: true }, select: { id: true } });
   if (users.length === 0) return { count: 0 };
   return db.notification.createMany({
     data: users.map((u) => ({ userId: u.id, ...input })),

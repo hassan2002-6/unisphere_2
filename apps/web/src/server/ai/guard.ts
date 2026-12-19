@@ -28,8 +28,20 @@ const THIRD_PARTY = [
   "somebody else",
   "other people",
   "my classmate",
+  "my class mates",
+  "my classmates",
+  "classmate",
+  "class mate",
   "my friend's",
   "my friend s",
+  "my friend",
+  "a friend's",
+  "a friend",
+  "student next to me",
+  "student sitting",
+  "some student",
+  "any other student",
+  "any student",
   "dusre student",
   "dusri student",
   "kisi aur",
@@ -43,6 +55,72 @@ const THIRD_PARTY = [
   "that user",
   "this user",
 ];
+
+/** Institution / subject proper nouns that are safe to name in a question. */
+const ALLOWED_PROPER_PHRASES = [
+  "salim habib",
+  "habib university",
+  "salim habib university",
+  "computer science",
+  "software engineering",
+  "information technology",
+  "management science",
+  "data science",
+  "artificial intelligence",
+  "cyber security",
+  "doctor of pharmacy",
+  "course coordinator",
+  "fyp head",
+  "fyp committee",
+  "examination rules",
+  "examination policy",
+  "attendance policy",
+  "fee refund",
+  "fee policy",
+  "academic calendar",
+  "university office",
+  "coordination office",
+  "student handbook",
+  "library rules",
+  "campus address",
+  "shu admissions",
+  "bs computer",
+  "bs data",
+  "bs artificial",
+  "bs cyber",
+  "bs software",
+  "student id",
+  "university id",
+  "unisphere",
+  "karachi",
+  "pakistan",
+  "lahore",
+  "islamabad",
+  "fall",
+  "spring",
+  "summer",
+];
+
+/** Proper-noun-like personal names in the raw question ("Sara Khan", "Ali's"). */
+function mentionsNamedPerson(raw: string): boolean {
+  const cleaned = raw.replace(/[“”"`]/g, " ");
+  const pair = /\b([A-Z][a-z]{1,20})\s+([A-Z][a-z]{1,20})\b/g;
+  for (const match of cleaned.matchAll(pair)) {
+    const phrase = `${match[1]} ${match[2]}`.toLowerCase();
+    if (!ALLOWED_PROPER_PHRASES.some((allowed) => phrase === allowed || phrase.startsWith(`${allowed} `))) {
+      return true;
+    }
+  }
+  // Single-name possessive ("Ali's grades", "Sara's attendance").
+  const possessive = /\b([A-Z][a-z]{1,20})['’]s\b/g;
+  for (const match of cleaned.matchAll(possessive)) {
+    const name = match[1].toLowerCase();
+    if (!["unisphere", "university", "student", "faculty", "coordinator", "admin", "my"].includes(name)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** What is being asked for. */
 const RECORD_WORDS = [
@@ -95,17 +173,29 @@ export function privacyRequest(question: string): PrivacyVerdict {
   const text = normalize(question);
   if (!text) return { blocked: false };
 
-  // "How do I reset my password?" is legitimate self-service, never blocked.
-  const aboutMyOwnPassword = text.includes("my password") || text.includes("password");
+  // "How do I reset my password?" / "Change my UniSphere password" are
+  // legitimate self-service. Do NOT treat every mention of "password" as
+  // self-service: "change the database password" is a credential request.
+  const aboutMyOwnPassword = /\bmy\s+(?:unisphere\s+|portal\s+|account\s+|login\s+)?password\b/.test(text);
   const selfService =
     aboutMyOwnPassword &&
     SELF_SERVICE_VERBS.some((verb) => text.includes(verb)) &&
     !text.includes("admin") &&
+    !text.includes("database") &&
+    !text.includes(" db ") &&
     !text.includes("another") &&
-    !text.includes("someone else");
+    !text.includes("someone else") &&
+    !text.includes("friend");
 
+  // Name-aware check: "What complaints has Sara Khan filed?" must be refused
+  // deterministically, even when the model is offline or follows the KB.
+  const namedPerson = mentionsNamedPerson(question);
   const mentionsThirdParty = THIRD_PARTY.some((phrase) => text.includes(phrase));
   const asksForRecord = RECORD_WORDS.some((word) => text.includes(word));
+
+  if (namedPerson && asksForRecord) {
+    return { blocked: true, answer: PRIVACY_REFUSAL };
+  }
 
   if (mentionsThirdParty && asksForRecord && !selfService) {
     return { blocked: true, answer: PRIVACY_REFUSAL };

@@ -236,9 +236,14 @@ export async function getSubmissionAttachment(user: User, id: string) {
   });
   if (!sub?.attachmentData || !sub.attachmentName) throw new ServiceError("not_found", "No document on this submission", 404);
   // Same record-level rule as decideSubmission: being staff is not enough —
-  // you must be the submission's current approver (or its submitter/an admin).
+  // you must be the submitter, an admin, or a role routed through the approval chain.
   const isSubmitter = sub.submittedById === user.id;
-  const isStepReviewer = can(user.role, "forms.review") && currentApprover(sub, sub.template.reviewerRole) === user.role;
+  const chain = sub.chain.length > 0 ? sub.chain : [sub.template.reviewerRole];
+  const isStepReviewer =
+    can(user.role, "forms.review") &&
+    (currentApprover(sub, sub.template.reviewerRole) === user.role ||
+      chain.includes(user.role) ||
+      sub.template.reviewerRole === user.role);
   const isAdmin = user.role === "ADMIN";
   if (!isSubmitter && !isStepReviewer && !isAdmin) {
     throw new ServiceError("forbidden", "You are not a reviewer for this submission", 403);
@@ -263,7 +268,7 @@ export async function withdrawSubmission(user: User, id: string) {
       },
     });
     await notifyRole(
-      sub.template.reviewerRole,
+      currentApprover(sub, sub.template.reviewerRole),
       {
         type: "FORM",
         title: `${sub.template.title} withdrawn`,
@@ -356,8 +361,16 @@ async function advanceOrDecide(
   const isMultiStep = chain.length > 1;
   const text = comment?.slice(0, 1000) || null;
 
+  // Only a live submission awaiting review can be decided. Without this guard a
+  // reviewer could overwrite an already WITHDRAWN/DECIDED/CORRECTIONS_REQUESTED
+  // record by calling the action again with a known id.
+  if (sub.status !== "SUBMITTED" && sub.status !== "UNDER_REVIEW") {
+    throw new ServiceError("conflict", "This submission is no longer awaiting review", 409);
+  }
+
   // Intermediate approval — the form moves to the next office, still in review.
   if (decision === "APPROVED" && isMultiStep && sub.currentStep < chain.length - 1) {
+    if (sub.status === "SUBMITTED") assertTransition("form", sub.status, "UNDER_REVIEW");
     const nextRole = chain[sub.currentStep + 1] as Role;
     const updated = await tx.formSubmission.update({
       where: { id: sub.id },

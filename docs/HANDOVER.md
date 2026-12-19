@@ -60,8 +60,16 @@ Rotate any key that has ever been pasted into a chat, ticket, or log.
 - Admins create accounts in **Admin → Users & Roles / Data Management** (single
   or CSV import). Accounts use institutional IDs (`S22CSC0xx`, `FAC0xx`, `COORD001`,
   `FYP001`, `ADMIN001`); the ID resolves to the Clerk email at sign-in.
-- Invitation path = admin-issued, single-use **recovery link** (no email provider
-  is configured; nothing claims email delivery). The user sets their own password.
+- Public self-registration is disabled (no `/sign-up`). Accounts are issued by
+  the administration/coordination office as **Pending Activation** with no
+  password; the holder opens a single-use 24-hour `/activate?__clerk_ticket=...`
+  link, sets their own password (15+ characters, uppercase/lowercase/digit) and
+  only then becomes Active. No email provider is configured by default: the
+  admin UI truthfully says “Email was NOT sent” and shows the link once; use
+  **Resend activation email** / **Issue recovery link** on `/admin/users/[id]`.
+- After activation every role can open **My Profile → My QR Login** to view,
+  download or regenerate/revoke their own QR quick-login card. Pending/suspended
+  accounts do not receive a QR card.
 - Device Trust: on Clerk **development** instances password sign-in can demand an
   email code. The demo accounts use a per-account setting that bypasses this.
   **For the university's own Clerk instance, provision verified emails instead**

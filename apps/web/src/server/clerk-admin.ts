@@ -120,12 +120,45 @@ export async function createClerkUser(email: string, fullName: string, password?
   return created;
 }
 
-/** Set or replace a Clerk user's password (used when re-provisioning an existing identity). */
-export async function setClerkPassword(clerkId: string, password: string): Promise<void> {
+/** Single Clerk identity lookup (for activation/password state checks). */
+export async function getClerkUserById(clerkId: string): Promise<ClerkUserLite | undefined> {
+  if (!clerkId || clerkId.startsWith("pending:")) return undefined;
+  try {
+    return await clerk<ClerkUserLite>(`/users/${clerkId}`);
+  } catch (error) {
+    if (error instanceof ClerkAdminError && error.status === 404) return undefined;
+    throw error;
+  }
+}
+
+/** Set or replace a Clerk user's password (used when re-provisioning/recovering an identity). */
+export async function setClerkPassword(
+  clerkId: string,
+  password: string,
+  opts: { signOutOfOtherSessions?: boolean } = {},
+): Promise<void> {
   await clerk(`/users/${clerkId}`, {
     method: "PATCH",
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({
+      password,
+      ...(opts.signOutOfOtherSessions ? { sign_out_of_other_sessions: true } : {}),
+    }),
   });
+}
+
+/** Server-side password verification for self-service password change. */
+export async function verifyClerkPassword(clerkId: string, password: string): Promise<boolean> {
+  if (!clerkId || clerkId.startsWith("pending:")) return false;
+  try {
+    await clerk(`/users/${clerkId}/verify_password`, {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof ClerkAdminError && (error.status === 400 || error.status === 422)) return false;
+    throw error;
+  }
 }
 
 export type ClerkInvitationLite = {

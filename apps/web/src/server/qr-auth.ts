@@ -16,6 +16,8 @@ export type QrTokenPayload = {
   /** Unix seconds. */
   exp: number;
   v: 1;
+  /** Account's QR credential version; incrementing it revokes older cards. */
+  ver: number;
 };
 
 export type QrTokenUser = {
@@ -23,6 +25,7 @@ export type QrTokenUser = {
   role: string;
   registrationNo?: string | null;
   employeeId?: string | null;
+  qrVersion?: number | null;
 };
 
 export type QrCardData = {
@@ -55,6 +58,7 @@ export function createQrLoginToken(user: QrTokenUser, ttlDays = 7): string {
     uid: user.id,
     exp: Math.floor(Date.now() / 1000) + Math.trunc(ttlDays * 86_400),
     v: 1,
+    ver: Number.isInteger(user.qrVersion) && (user.qrVersion ?? 0) >= 0 ? (user.qrVersion ?? 0) : 0,
   };
   const payloadPart = b64url(JSON.stringify(payload));
   const signature = sign(payloadPart);
@@ -64,7 +68,7 @@ export function createQrLoginToken(user: QrTokenUser, ttlDays = 7): string {
 
 export function verifyQrLoginToken(
   token: string,
-): { ok: true; userId: string } | { ok: false; reason: string } {
+): { ok: true; userId: string; version: number } | { ok: false; reason: string } {
   if (!token || typeof token !== "string") return { ok: false, reason: "malformed" };
   const parts = token.split(".");
   if (parts.length !== 2) return { ok: false, reason: "malformed" };
@@ -92,7 +96,9 @@ export function verifyQrLoginToken(
       return { ok: false, reason: "malformed" };
     }
     if (payload.exp <= Math.floor(Date.now() / 1000)) return { ok: false, reason: "expired" };
-    return { ok: true, userId: payload.uid };
+    const version =
+      typeof payload.ver === "number" && Number.isInteger(payload.ver) && payload.ver >= 0 ? payload.ver : 0;
+    return { ok: true, userId: payload.uid, version };
   } catch {
     return { ok: false, reason: "malformed" };
   }

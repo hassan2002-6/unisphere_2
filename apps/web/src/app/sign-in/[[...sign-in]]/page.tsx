@@ -45,10 +45,9 @@ export default function SignInPage() {
           </div>
 
           <p className="mt-5 text-center text-xs text-muted-foreground">
-            Accounts for staff are issued by the university&apos;s coordination office.{" "}
-            <a href="/sign-up" className="font-medium text-primary hover:underline">
-              New student? Create an account
-            </a>
+            University accounts are issued by the administration and coordination office.
+            <br />
+            New students receive a single-use activation link by email or from the office.
           </p>
         </main>
       </div>

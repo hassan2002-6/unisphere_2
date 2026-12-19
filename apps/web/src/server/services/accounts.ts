@@ -2,10 +2,10 @@ import { randomInt } from "node:crypto";
 import { prisma } from "@/lib/db";
 import type { Role, User } from "@unisphere/db";
 import { can } from "@/lib/rbac";
-import { STUDENT_PROGRAM_DEPARTMENTS } from "@/lib/student-programs";
 import { activationPath, appBaseUrl } from "@/lib/app-url";
 import { recordAudit } from "./audit";
 import { ServiceError } from "./forms";
+import { notifyUser } from "./notifications";
 import {
   ClerkAdminError,
   clerkConfigured,
@@ -14,6 +14,7 @@ import {
   deleteClerkUser,
   findClerkUserByEmail,
   getClerkAuthSummary,
+  getClerkUserById,
   setClerkBanned,
   setClerkBypassClientTrust,
   setClerkPassword,
@@ -93,9 +94,9 @@ export async function resolveLoginIdentifier(
   if (value.includes("@")) {
     const user = await prisma.user.findFirst({
       where: { email: { equals: value.toLowerCase(), mode: "insensitive" } },
-      select: { email: true, name: true, role: true, isActive: true },
+      select: { email: true, name: true, role: true, isActive: true, accountStatus: true },
     });
-    if (!user || !user.isActive) return null;
+    if (!user || !user.isActive || user.accountStatus !== "ACTIVE") return null;
     if (opts.rejectStudentEmail && user.role === "STUDENT") {
       throw new ServiceError(
         "validation_error",
@@ -113,10 +114,34 @@ export async function resolveLoginIdentifier(
         { employeeId: { equals: value, mode: "insensitive" } },
       ],
     },
-    select: { email: true, name: true, isActive: true },
+    select: { email: true, name: true, isActive: true, accountStatus: true },
   });
-  if (!user || !user.isActive) return null;
+  if (!user || !user.isActive || user.accountStatus !== "ACTIVE") return null;
   return { email: user.email, name: user.name };
+}
+
+/** Why a known identifier cannot sign in yet (null when active or unknown). */
+export async function loginBlockReason(identifier: string): Promise<"PENDING_ACTIVATION" | "SUSPENDED" | null> {
+  const value = identifier.trim();
+  if (!value) return null;
+  const user = value.includes("@")
+    ? await prisma.user.findFirst({
+        where: { email: { equals: value.toLowerCase(), mode: "insensitive" } },
+        select: { isActive: true, accountStatus: true },
+      })
+    : await prisma.user.findFirst({
+        where: {
+          OR: [
+            { registrationNo: { equals: value, mode: "insensitive" } },
+            { employeeId: { equals: value, mode: "insensitive" } },
+          ],
+        },
+        select: { isActive: true, accountStatus: true },
+      });
+  if (!user) return null;
+  if (user.accountStatus === "PENDING_ACTIVATION") return "PENDING_ACTIVATION";
+  if (user.accountStatus === "SUSPENDED" || !user.isActive) return "SUSPENDED";
+  return null;
 }
 
 export type SignInMethod = "password" | "google" | "unknown";
@@ -244,227 +269,6 @@ export function validateCreateAccountInput(name: string, email: string): string 
   return null;
 }
 
-/**
- * Academic options offered by the public student-registration workflow. The
- * department is not a free-text privilege field: it is derived from the
- * selected programme so every profile is internally consistent.
- */
-export { STUDENT_PROGRAM_DEPARTMENTS } from "@/lib/student-programs";
-
-export const STUDENT_REGISTRATION_NO_RE = /^S\d{2}[A-Z]{2,4}\d{3}$/;
-const UNIVERSITY_EMAIL_RE = /^[^\s@]+@shu\.edu\.pk$/i;
-const STRONG_PASSWORD_RE = /[a-z]/;
-
-export type StudentRegistrationInput = {
-  name: string;
-  email: string;
-  registrationNo: string;
-  department: string;
-  program: string;
-  batch: string;
-  semester: number;
-  section: string;
-  password: string;
-  confirmPassword?: string;
-  phone?: string;
-  personalEmail?: string;
-  address?: string;
-};
-
-/**
- * Pure validation shared by the registration route and unit tests. The role is
- * never accepted from the caller — self-registration always creates STUDENT.
- */
-export function validateStudentRegistration(input: StudentRegistrationInput): string | null {
-  const name = input.name.trim();
-  const email = input.email.trim().toLowerCase();
-  const registrationNo = input.registrationNo.trim().toUpperCase();
-  const program = input.program.trim();
-  const department = input.department.trim();
-  const batch = input.batch.trim();
-  const section = input.section.trim().toUpperCase();
-
-  if (name.length < 3) return "Enter your full name (at least 3 characters).";
-  if (!UNIVERSITY_EMAIL_RE.test(email)) return "Use your Salim Habib University email address (@shu.edu.pk).";
-  if (!STUDENT_REGISTRATION_NO_RE.test(registrationNo)) {
-    return "Enter your university Student ID in the format S26CSC001.";
-  }
-  if (!STUDENT_PROGRAM_DEPARTMENTS[program]) return "Choose a valid programme.";
-  if (department !== STUDENT_PROGRAM_DEPARTMENTS[program]) {
-    return "Choose the department that offers your programme.";
-  }
-  if (!/^20\d{2}$/.test(batch) || Number(batch) > new Date().getFullYear() + 1) {
-    return "Enter a valid four-digit batch year.";
-  }
-  if (!Number.isInteger(input.semester) || input.semester < 1 || input.semester > 8) {
-    return "Choose a semester between 1 and 8.";
-  }
-  if (!/^[A-C]$/.test(section)) return "Choose section A, B or C.";
-  if (input.password.length < 15) return "Your password must be at least 15 characters long.";
-  if (!STRONG_PASSWORD_RE.test(input.password) || !/\d/.test(input.password) || !/[A-Z]/.test(input.password)) {
-    return "Include at least one uppercase letter, one lowercase letter and one number in your password.";
-  }
-  if (input.confirmPassword !== undefined && input.password !== input.confirmPassword) {
-    return "The two passwords do not match.";
-  }
-  if (input.phone && !/^[+\d][\d\s\-()]{6,20}$/.test(input.phone.trim())) {
-    return "Enter a valid phone number or leave it blank.";
-  }
-  if (input.personalEmail && !EMAIL_RE.test(input.personalEmail.trim().toLowerCase())) {
-    return "Enter a valid personal email address or leave it blank.";
-  }
-  return null;
-}
-
-export type StudentRegistrationResult = {
-  userId: string;
-  name: string;
-  email: string;
-  institutionalId: string;
-  loginUrl: string;
-  emailDelivery: { sent: boolean; reason?: string };
-};
-
-/**
- * Public, self-service student registration. Unlike createAccount (an admin
- * action), this always creates a STUDENT row, never accepts a role or employee
- * ID, and rolls back both Clerk and Neon if either side fails.
- */
-export async function registerStudentAccount(input: StudentRegistrationInput): Promise<StudentRegistrationResult> {
-  if (!clerkConfigured()) {
-    throw new ServiceError("not_configured", "Student registration is not configured on this deployment yet.", 503);
-  }
-  const invalid = validateStudentRegistration(input);
-  if (invalid) throw new ServiceError("validation_error", invalid, 422);
-
-  const name = input.name.trim();
-  const email = input.email.trim().toLowerCase();
-  const registrationNo = input.registrationNo.trim().toUpperCase();
-  const program = input.program.trim();
-  const department = STUDENT_PROGRAM_DEPARTMENTS[program];
-  const batch = input.batch.trim();
-  const section = input.section.trim().toUpperCase();
-
-  const activeDepartment = await prisma.department.findFirst({
-    where: { name: department, isActive: true },
-    select: { id: true },
-  });
-  if (!activeDepartment) {
-    throw new ServiceError("validation_error", "That department is not currently accepting registrations.", 422);
-  }
-
-  const [existingEmail, existingId, existingClerk] = await Promise.all([
-    prisma.user.findUnique({ where: { email }, select: { id: true } }),
-    prisma.user.findFirst({
-      where: { registrationNo: { equals: registrationNo, mode: "insensitive" } },
-      select: { id: true },
-    }),
-    findClerkUserByEmail(email),
-  ]);
-  if (existingEmail || existingClerk) {
-    throw new ServiceError("duplicate", "An account with this email already exists. Sign in or contact the coordination office.", 409);
-  }
-  if (existingId) {
-    throw new ServiceError("duplicate", `Student ID ${registrationNo} is already registered. Check it or contact the coordination office.`, 409);
-  }
-
-  const base = await appBaseUrl();
-  const loginUrl = `${base}/sign-in`;
-  let user: User | null = null;
-  try {
-    user = await prisma.user.create({
-      data: {
-        clerkId: `pending:${crypto.randomUUID()}`,
-        email,
-        name,
-        role: "STUDENT",
-        department,
-        registrationNo,
-        ...buildAccountProfileData({
-          name,
-          email,
-          role: "STUDENT",
-          program,
-          batch,
-          semester: input.semester,
-          section,
-          phone: input.phone,
-          personalEmail: input.personalEmail,
-          address: input.address,
-        }),
-      },
-    });
-  } catch (error) {
-    if ((error as { code?: string }).code === "P2002") {
-      throw new ServiceError("duplicate", "An account with this email or Student ID already exists.", 409);
-    }
-    throw new ServiceError("database_error", "Could not create your student record. Try again.", 500);
-  }
-  if (!user) throw new ServiceError("database_error", "Could not create your student record. Try again.", 500);
-
-  let clerkId: string | null = null;
-  try {
-    const created = await createClerkUser(email, name, input.password);
-    clerkId = created.id;
-    await prisma.user.update({ where: { id: user.id }, data: { clerkId } });
-    await setClerkBypassClientTrust(clerkId).catch(() => {});
-
-    let activationUrl: string | undefined;
-    try {
-      const token = await createClerkSignInToken(clerkId, 24 * 3600);
-      activationUrl = `${base}${activationPath(token)}`;
-    } catch {
-      // The chosen password already works; activation is an optional fallback.
-    }
-
-    const qr = await buildQrCard(
-      { id: user.id, role: user.role, registrationNo: user.registrationNo, employeeId: user.employeeId },
-      base,
-    );
-    const emailDelivery = await sendWelcomeEmail({
-      to: email,
-      name,
-      role: user.role,
-      institutionalId: registrationNo,
-      initialPassword: input.password,
-      loginUrl,
-      activationUrl,
-      qrUrl: qr.url,
-      qrPng: qr.png,
-    });
-    await recordAudit({
-      actorId: user.id,
-      action: "account.register",
-      entity: "User",
-      entityId: user.id,
-      summary: `Self-registered STUDENT account ${registrationNo} (${email})`,
-      meta: { role: "STUDENT", institutionalId: registrationNo, emailed: emailDelivery.sent },
-    });
-    return {
-      userId: user.id,
-      name,
-      email,
-      institutionalId: registrationNo,
-      loginUrl,
-      emailDelivery,
-    };
-  } catch (error) {
-    if (clerkId) await deleteClerkUser(clerkId).catch(() => {});
-    await prisma.user.delete({ where: { id: user.id } }).catch(() => {});
-    if (error instanceof ServiceError) throw error;
-    if (error instanceof ClerkAdminError) {
-      if (/already|exist|duplicate/i.test(error.message)) {
-        throw new ServiceError("duplicate", "An account with this email already exists. Sign in instead.", 409);
-      }
-      if (isPasswordPolicyError(error)) {
-        throw new ServiceError("validation_error", "Clerk rejected that password — use a stronger password of at least 15 characters.", 422);
-      }
-      throw new ServiceError("clerk_error", "The authentication service could not create your account. Try again shortly.", 502);
-    }
-    throw new ServiceError("registration_failed", "Could not complete registration. Try again.", 500);
-  }
-}
-
 export type AccountProfilePayload = {
   studentProfile?: {
     create: {
@@ -537,23 +341,25 @@ export type CreateAccountResult = {
   /** Our own single-use activation link — always offered, e-mail or no e-mail. */
   activationUrl?: string;
   activationNote?: string;
-  /** Present only when Clerk accepted the initial password. */
+  /** Present only when an explicit initial password was accepted by Clerk. */
   initialPassword?: string;
   passwordWasSet: boolean;
+  accountStatus: "ACTIVE" | "PENDING_ACTIVATION" | "SUSPENDED";
   loginUrl: string;
   emailDelivery: { sent: boolean; reason?: string };
-  qrUrl: string;
-  qrDataUrl: string;
+  qrUrl?: string;
+  qrDataUrl?: string;
 };
 
 /**
- * Create an account + DB row, then hand the holder a secure way to sign in.
+ * Create an account + DB row, then hand the holder a secure way to activate it.
  *
- * Admins may create any role; coordinators may create students only. Clerk gets
- * the initial password directly (with one retry if its breach filter rejects
- * it), so the student can sign in immediately. The portal mailer delivers the
- * credentials when SMTP is configured; the activation link remains as a reset
- * fallback. Clerk invitations are no longer called.
+ * Admins may create any role; coordinators may create students only. By default
+ * the Clerk user is created without a password and the account starts in
+ * PENDING_ACTIVATION: the holder receives/gets a single-use 24 h activation link
+ * and chooses their own password on `/activate`. An explicit initialPassword is
+ * still accepted by the service for controlled automation/tests, but the admin UI
+ * does not expose it. QR credentials are issued only once the account is active.
  */
 export async function createAccount(actor: User, input: CreateAccountInput): Promise<CreateAccountResult> {
   requireAccountCreator(actor, input.role);
@@ -576,74 +382,87 @@ export async function createAccount(actor: User, input: CreateAccountInput): Pro
   });
   if (clash) throw new ServiceError("duplicate", `University ID ${institutionalId} is already in use`, 409);
 
+  if (!clerkConfigured()) {
+    throw new ServiceError("not_configured", "Clerk authentication is not configured on this deployment; the account was not created.", 503);
+  }
+  const existingClerk = await findClerkUserByEmail(email);
+  if (existingClerk) {
+    throw new ServiceError("duplicate", `${email} already has a Clerk authentication identity. Resolve the existing identity before creating a new account.`, 409);
+  }
+
   const base = await appBaseUrl();
   const loginUrl = `${base}/sign-in`;
 
-  // ── Initial credential + Clerk identity ─────────────────────────────────
-  let password = input.initialPassword?.trim() || generateInitialPassword();
+  // ── Clerk identity + single-use activation link ─────────────────────────
+  let password = input.initialPassword?.trim() || null;
   let clerkId: string | null = null;
   let activationUrl: string | undefined;
-  let activationNote: string | undefined;
   let passwordWasSet = false;
 
-  if (clerkConfigured()) {
+  try {
     try {
-      const existingClerk = await findClerkUserByEmail(email);
-      if (existingClerk) {
-        clerkId = existingClerk.id;
-        try {
-          await setClerkPassword(existingClerk.id, password);
-        } catch (e) {
-          if (!isPasswordPolicyError(e)) throw e;
-          password = generateInitialPassword();
-          await setClerkPassword(existingClerk.id, password);
-        }
-      } else {
-        try {
-          clerkId = (await createClerkUser(email, name, password)).id;
-        } catch (e) {
-          if (!isPasswordPolicyError(e)) throw e;
-          password = generateInitialPassword();
-          clerkId = (await createClerkUser(email, name, password)).id;
-        }
-      }
-
-      const createdId = clerkId;
-      if (!createdId) throw new ClerkAdminError(0, "Clerk user was not created");
-      passwordWasSet = true;
-      await setClerkBypassClientTrust(createdId).catch(() => {});
-      const token = await createClerkSignInToken(createdId, 24 * 3600);
-      activationUrl = `${base}${activationPath(token)}`;
+      clerkId = (await createClerkUser(email, name, password ?? undefined)).id;
     } catch (e) {
-      activationNote = e instanceof ClerkAdminError ? `Clerk: ${e.message}` : "Clerk user could not be created";
+      if (password && isPasswordPolicyError(e)) {
+        throw new ServiceError("validation_error", "Clerk rejected that initial password — use a stronger password of at least 15 characters.", 422);
+      }
+      throw e;
     }
-  } else {
-    activationNote = "CLERK_SECRET_KEY is not configured on this deployment";
+    passwordWasSet = Boolean(password);
+    await setClerkBypassClientTrust(clerkId).catch(() => {});
+    const token = await createClerkSignInToken(clerkId, 24 * 3600);
+    activationUrl = `${base}${activationPath(token)}`;
+  } catch (e) {
+    if (clerkId) await deleteClerkUser(clerkId).catch(() => {});
+    if (e instanceof ServiceError) throw e;
+    if (e instanceof ClerkAdminError) {
+      throw new ServiceError("clerk_error", `The authentication service rejected the account: ${e.message}`, 502);
+    }
+    throw new ServiceError("clerk_error", "The authentication service could not create the account. Try again.", 502);
+  }
+  if (!clerkId) {
+    throw new ServiceError("clerk_error", "The authentication service did not return a user identity.", 502);
   }
 
-  const user = await prisma.user.create({
-    data: {
-      clerkId: clerkId ?? `pending:${crypto.randomUUID()}`,
-      email,
-      name,
-      role: input.role,
-      department: input.department?.trim() || null,
-      registrationNo: input.role === "STUDENT" ? institutionalId : null,
-      employeeId: input.role === "STUDENT" ? null : institutionalId,
-      ...buildAccountProfileData(input),
-    },
-  });
+  let user: User | null = null;
+  try {
+    user = await prisma.user.create({
+      data: {
+        clerkId,
+        email,
+        name,
+        role: input.role,
+        department: input.department?.trim() || null,
+        registrationNo: input.role === "STUDENT" ? institutionalId : null,
+        employeeId: input.role === "STUDENT" ? null : institutionalId,
+        isActive: passwordWasSet,
+        accountStatus: passwordWasSet ? "ACTIVE" : "PENDING_ACTIVATION",
+        activatedAt: passwordWasSet ? new Date() : null,
+        ...buildAccountProfileData(input),
+      },
+    });
+  } catch (e) {
+    await deleteClerkUser(clerkId).catch(() => {});
+    if ((e as { code?: string }).code === "P2002") {
+      throw new ServiceError("duplicate", "An account with this email or University ID already exists.", 409);
+    }
+    throw new ServiceError("database_error", "The Clerk identity was created but the portal account could not be saved; the identity was rolled back. Try again.", 500);
+  }
+  if (!user) throw new ServiceError("database_error", "The portal account could not be saved. Try again.", 500);
 
-  // ── Credential delivery (portal mailer; Clerk invitations are disabled) ──
-  const qr = await buildQrCard(
-    { id: user.id, role: user.role, registrationNo: user.registrationNo, employeeId: user.employeeId },
-    base,
-  );
+  // ── Credential delivery (activation email; QR only after activation) ────
+  const accountStatus: CreateAccountResult["accountStatus"] = passwordWasSet ? "ACTIVE" : "PENDING_ACTIVATION";
+  const qr = passwordWasSet
+    ? await buildQrCard(
+        { id: user.id, role: user.role, registrationNo: user.registrationNo, employeeId: user.employeeId, qrVersion: user.qrVersion },
+        base,
+      )
+    : null;
 
   const invitation: CreateAccountResult["invitation"] = "skipped";
   const invitationNote = input.skipInvitation
     ? "Invitation/e-mail delivery skipped (automation)"
-    : "Clerk invitations are disabled — credentials are delivered by the portal mailer.";
+    : "Clerk invitations are disabled — UniSphere sends its own activation link by the portal mailer.";
 
   const emailDelivery = input.skipInvitation
     ? { sent: false, reason: "skipped" }
@@ -652,11 +471,12 @@ export async function createAccount(actor: User, input: CreateAccountInput): Pro
         name,
         role: user.role,
         institutionalId,
-        initialPassword: passwordWasSet ? password : undefined,
+        initialPassword: passwordWasSet ? (password ?? undefined) : undefined,
         loginUrl,
         activationUrl,
-        qrUrl: qr.url,
-        qrPng: qr.png,
+        kind: passwordWasSet ? "welcome" : "activation",
+        qrUrl: qr?.url,
+        qrPng: qr?.png,
       });
 
   await recordAudit({
@@ -664,13 +484,14 @@ export async function createAccount(actor: User, input: CreateAccountInput): Pro
     action: "account.create",
     entity: "User",
     entityId: user.id,
-    summary: `Created ${input.role} account ${institutionalId} (${email})`,
+    summary: `Created ${input.role} account ${institutionalId} (${email}) — ${accountStatus === "ACTIVE" ? "active" : "pending activation"}`,
     meta: {
       role: input.role,
       institutionalId,
       invitation,
       activationLink: Boolean(activationUrl),
       passwordWasSet,
+      accountStatus,
       emailed: emailDelivery.sent,
     },
   });
@@ -683,13 +504,13 @@ export async function createAccount(actor: User, input: CreateAccountInput): Pro
     invitation,
     invitationNote,
     activationUrl,
-    activationNote,
-    initialPassword: passwordWasSet ? password : undefined,
+    initialPassword: passwordWasSet ? (password ?? undefined) : undefined,
     passwordWasSet,
+    accountStatus,
     loginUrl,
     emailDelivery,
-    qrUrl: qr.url,
-    qrDataUrl: qr.dataUrl,
+    qrUrl: qr?.url,
+    qrDataUrl: qr?.dataUrl,
   };
 }
 
@@ -719,10 +540,13 @@ export async function resetUserPassword(actor: User, userId: string): Promise<Re
   if (target.clerkId.startsWith("pending:")) {
     throw new ServiceError("conflict", "This account is not linked to Clerk yet — use the activation link instead.", 409);
   }
+  if (target.accountStatus !== "ACTIVE") {
+    throw new ServiceError("conflict", "This account is not active yet — use the activation link or reactivate it first.", 409);
+  }
 
   let password = generateInitialPassword();
   try {
-    await setClerkPassword(target.clerkId, password);
+    await setClerkPassword(target.clerkId, password, { signOutOfOtherSessions: true });
   } catch (e) {
     if (!isPasswordPolicyError(e)) throw e;
     password = generateInitialPassword();
@@ -733,7 +557,7 @@ export async function resetUserPassword(actor: User, userId: string): Promise<Re
   const base = await appBaseUrl();
   const loginUrl = `${base}/sign-in`;
   const qr = await buildQrCard(
-    { id: target.id, role: target.role, registrationNo: target.registrationNo, employeeId: target.employeeId },
+    { id: target.id, role: target.role, registrationNo: target.registrationNo, employeeId: target.employeeId, qrVersion: target.qrVersion },
     base,
   );
   const institutionalId = target.registrationNo ?? target.employeeId ?? target.email;
@@ -772,8 +596,19 @@ export async function resetUserPassword(actor: User, userId: string): Promise<Re
   };
 }
 
-/** Admin: activate / deactivate. Deactivation also blocks Clerk sign-in. */
-export async function setAccountActive(actor: User, userId: string, active: boolean): Promise<void> {
+export type AccountStatusValue = "ACTIVE" | "PENDING_ACTIVATION" | "SUSPENDED";
+
+/**
+ * Admin: move an account between active and suspended. A never-activated
+ * account cannot be flipped straight to ACTIVE — it returns to
+ * PENDING_ACTIVATION so the student still chooses their own password via a
+ * single-use link. Suspension blocks authentication at Clerk as well as the DB.
+ */
+export async function setAccountStatus(
+  actor: User,
+  userId: string,
+  next: "ACTIVE" | "SUSPENDED",
+): Promise<{ status: AccountStatusValue; message: string }> {
   requireUsersManage(actor);
   if (actor.id === userId) throw new ServiceError("forbidden", "You cannot change your own account status", 400);
 
@@ -781,31 +616,174 @@ export async function setAccountActive(actor: User, userId: string, active: bool
   if (!target) throw new ServiceError("not_found", "Account not found", 404);
 
   // §17: never lock out the last authorized administrator.
-  if (target.role === "ADMIN" && !active) {
-    const activeAdmins = await prisma.user.count({ where: { role: "ADMIN", isActive: true } });
+  if (target.role === "ADMIN" && next === "SUSPENDED") {
+    const activeAdmins = await prisma.user.count({ where: { role: "ADMIN", isActive: true, accountStatus: "ACTIVE" } });
     if (activeAdmins <= 1) {
-      throw new ServiceError("conflict", "This is the last active administrator — deactivating it would lock everyone out of administration.", 409);
+      throw new ServiceError("conflict", "This is the last active administrator — suspending it would lock everyone out of administration.", 409);
     }
   }
 
-  await prisma.user.update({ where: { id: userId }, data: { isActive: active } });
+  let finalStatus: AccountStatusValue;
+  let active: boolean;
+  if (next === "SUSPENDED") {
+    finalStatus = "SUSPENDED";
+    active = false;
+  } else if (target.accountStatus === "PENDING_ACTIVATION" || !target.activatedAt) {
+    finalStatus = "PENDING_ACTIVATION";
+    active = false;
+  } else {
+    finalStatus = "ACTIVE";
+    active = true;
+  }
+
+  await prisma.user.update({ where: { id: userId }, data: { isActive: active, accountStatus: finalStatus } });
 
   let clerkNote = "";
   if (clerkConfigured() && !target.clerkId.startsWith("pending:")) {
     try {
-      await setClerkBanned(target.clerkId, !active);
+      await setClerkBanned(target.clerkId, finalStatus === "SUSPENDED");
     } catch (e) {
       clerkNote = e instanceof ClerkAdminError ? ` · Clerk: ${e.message}` : " · Clerk update failed";
     }
   }
 
+  const action =
+    finalStatus === "SUSPENDED"
+      ? "account.suspend"
+      : finalStatus === "ACTIVE"
+        ? "account.activate"
+        : "account.pending_activation";
+  const summary =
+    finalStatus === "SUSPENDED"
+      ? `Suspended ${target.email}`
+      : finalStatus === "ACTIVE"
+        ? `Reactivated ${target.email}`
+        : `Returned ${target.email} to pending activation`;
+  await recordAudit({ actorId: actor.id, action, entity: "User", entityId: userId, summary: `${summary}${clerkNote}` });
+  await notifyUser(userId, {
+    type: "SYSTEM",
+    title:
+      finalStatus === "SUSPENDED"
+        ? "Your UniSphere account was suspended"
+        : finalStatus === "ACTIVE"
+          ? "Your UniSphere account was reactivated"
+          : "Your account is pending activation",
+    body:
+      finalStatus === "SUSPENDED"
+        ? "Sign-in is blocked. Contact the administration office for help."
+        : finalStatus === "ACTIVE"
+          ? "You can sign in again with your existing password."
+          : "Set your password using the fresh activation link from the administration office.",
+    link: "/profile",
+  }).catch(() => undefined);
+
+  return {
+    status: finalStatus,
+    message:
+      finalStatus === "SUSPENDED"
+        ? "Account suspended — sign-in is blocked."
+        : finalStatus === "ACTIVE"
+          ? "Account reactivated — the holder can sign in again."
+          : "Account is pending activation — the holder must set a password using a fresh activation link.",
+  };
+}
+
+/** Backwards-compatible wrapper used by older callers/tests. */
+export async function setAccountActive(actor: User, userId: string, active: boolean) {
+  return setAccountStatus(actor, userId, active ? "ACTIVE" : "SUSPENDED");
+}
+
+/**
+ * Called from `/activate` after the account holder sets their own password.
+ * Server-side proof that Clerk now has a password is required before the DB
+ * status flips to ACTIVE, so a bare activation ticket cannot bypass the step.
+ */
+export async function confirmAccountActivation(userId: string): Promise<{ status: AccountStatusValue; message: string }> {
+  const target = await prisma.user.findUnique({ where: { id: userId } });
+  if (!target) throw new ServiceError("not_found", "Account not found", 404);
+  if (target.accountStatus === "SUSPENDED") {
+    throw new ServiceError("forbidden", "This account is suspended — contact the administration office.", 403);
+  }
+  if (target.accountStatus === "ACTIVE" && target.isActive) {
+    return { status: "ACTIVE", message: "Your account is already active." };
+  }
+  if (target.clerkId.startsWith("pending:")) {
+    throw new ServiceError("conflict", "This account is not linked to Clerk yet — contact the administration office.", 409);
+  }
+  if (!clerkConfigured()) throw new ServiceError("not_configured", "Authentication is not configured on this deployment.", 503);
+  const clerkUser = await getClerkUserById(target.clerkId);
+  if (!clerkUser?.password_enabled) {
+    throw new ServiceError("validation_error", "Set your own password before activating the account.", 422);
+  }
+
+  await prisma.user.update({
+    where: { id: target.id },
+    data: { accountStatus: "ACTIVE", isActive: true, activatedAt: new Date() },
+  });
+  await recordAudit({
+    actorId: target.id,
+    action: "account.activate",
+    entity: "User",
+    entityId: target.id,
+    summary: `Activated ${target.email} after the holder set their own password`,
+  });
+  return { status: "ACTIVE", message: "Your account is active." };
+}
+
+export type ResendActivationResult = {
+  url: string;
+  emailDelivery: { sent: boolean; reason?: string };
+};
+
+/**
+ * Admin: issue a fresh single-use activation link for a pending account and
+ * attempt delivery through the portal mailer. Truthful about SMTP state; the
+ * caller only claims "sent" when `emailDelivery.sent` is true.
+ */
+export async function resendActivationEmail(actor: User, userId: string): Promise<ResendActivationResult> {
+  requireUsersManage(actor);
+  const target = await prisma.user.findUnique({ where: { id: userId } });
+  if (!target) throw new ServiceError("not_found", "Account not found", 404);
+  if (target.accountStatus === "SUSPENDED") {
+    throw new ServiceError("conflict", "Reactivate this account before sending an activation link.", 409);
+  }
+  if (target.accountStatus !== "PENDING_ACTIVATION") {
+    throw new ServiceError("conflict", "This account is already active — use Forgot Password or a recovery link instead.", 409);
+  }
+  if (!clerkConfigured()) {
+    throw new ServiceError("not_configured", "Clerk authentication is not configured on this deployment.", 503);
+  }
+
+  let clerkId = target.clerkId;
+  if (clerkId.startsWith("pending:")) {
+    const existing = await findClerkUserByEmail(target.email);
+    const clerkUser = existing ?? (await createClerkUser(target.email, target.name));
+    clerkId = clerkUser.id;
+    await prisma.user.update({ where: { id: target.id }, data: { clerkId } });
+  }
+  await setClerkBypassClientTrust(clerkId).catch(() => {});
+  const token = await createClerkSignInToken(clerkId, 24 * 3600);
+  const base = await appBaseUrl();
+  const url = `${base}${activationPath(token)}`;
+  const institutionalId = target.registrationNo ?? target.employeeId ?? target.email;
+  const emailDelivery = await sendWelcomeEmail({
+    to: target.email,
+    name: target.name,
+    role: target.role,
+    institutionalId,
+    loginUrl: `${base}/sign-in`,
+    activationUrl: url,
+    kind: "activation",
+  });
   await recordAudit({
     actorId: actor.id,
-    action: active ? "account.activate" : "account.deactivate",
+    action: "account.activation_resend",
     entity: "User",
-    entityId: userId,
-    summary: `${active ? "Activated" : "Deactivated"} ${target.email}${clerkNote}`,
+    entityId: target.id,
+    summary: `Issued a fresh activation link for ${target.email}${emailDelivery.sent ? " (emailed)" : " (email not sent)"}`,
+    meta: { emailed: emailDelivery.sent, reason: emailDelivery.reason },
   });
+  return { url, emailDelivery };
 }
 
 /**
@@ -819,6 +797,9 @@ export async function initiateAccountRecovery(actor: User, userId: string): Prom
   requireUsersManage(actor);
   const target = await prisma.user.findUnique({ where: { id: userId } });
   if (!target) throw new ServiceError("not_found", "Account not found", 404);
+  if (target.accountStatus === "SUSPENDED") {
+    throw new ServiceError("conflict", "Reactivate this account before issuing a recovery link.", 409);
+  }
   if (!clerkConfigured()) throw new ServiceError("not_configured", "CLERK_SECRET_KEY is not configured", 500);
 
   const clerkUser = (await findClerkUserByEmail(target.email)) ?? (await createClerkUser(target.email, target.name));
@@ -837,6 +818,26 @@ export async function initiateAccountRecovery(actor: User, userId: string): Prom
 
   const base = await appBaseUrl();
   return { url: `${base}${activationPath(token)}` };
+}
+
+/** Owner: rotate the QR credential version — old downloaded cards stop working. */
+export async function regenerateOwnQrCard(actor: User): Promise<{ qrVersion: number }> {
+  if (!actor.isActive || actor.accountStatus !== "ACTIVE") {
+    throw new ServiceError("forbidden", "Activate your account before generating a QR card.", 403);
+  }
+  const updated = await prisma.user.update({
+    where: { id: actor.id },
+    data: { qrVersion: { increment: 1 } },
+    select: { qrVersion: true },
+  });
+  await recordAudit({
+    actorId: actor.id,
+    action: "account.qr_regenerate",
+    entity: "User",
+    entityId: actor.id,
+    summary: "Regenerated the personal QR quick-login card (older cards revoked)",
+  });
+  return { qrVersion: updated.qrVersion };
 }
 
 /** Admin: correct permitted account information (role stays out of this call). */

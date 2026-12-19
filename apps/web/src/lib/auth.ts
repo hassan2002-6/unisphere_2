@@ -38,6 +38,8 @@ export const getCurrentUser = cache(async (): Promise<User | null> => {
       email,
       name: [cu?.firstName, cu?.lastName].filter(Boolean).join(" ") || email.split("@")[0],
       role: "STUDENT",
+      accountStatus: "ACTIVE",
+      activatedAt: new Date(),
     },
   });
 });
@@ -51,7 +53,8 @@ export const requireUser = cache(async (): Promise<User> => {
   if (!process.env.DATABASE_URL) redirect("/setup-needed");
   const user = await getCurrentUser();
   if (!user) redirect("/not-provisioned");
-  if (!user.isActive) redirect("/account-disabled");
+  if (!user.isActive || user.accountStatus === "SUSPENDED") redirect("/account-disabled");
+  if (user.accountStatus === "PENDING_ACTIVATION") redirect("/activate");
   return user;
 });
 

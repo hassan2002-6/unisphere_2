@@ -62,6 +62,10 @@ export function ForgotPasswordForm() {
   async function resetPassword(e: React.FormEvent) {
     e.preventDefault();
     if (!signIn) return;
+    if (password.length < 15 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/\d/.test(password)) {
+      setError("Use at least 15 characters with one uppercase letter, one lowercase letter and a number.");
+      return;
+    }
     if (password !== confirm) {
       setError("The two passwords don't match.");
       return;
@@ -124,7 +128,9 @@ export function ForgotPasswordForm() {
       {step === "request" && (
         <form onSubmit={requestCode} className="space-y-4">
           <p className="text-[13px] text-muted-foreground">
-            Enter your university email address. We&rsquo;ll send a 6-digit reset code to it.
+            Enter your university email address. If the authentication provider&rsquo;s email delivery is configured, it
+            will send a 6-digit reset code. If no code arrives, ask the administration office for a single-use recovery
+            link.
           </p>
           <div className="space-y-1.5">
             <label htmlFor="email" className="text-[13px] font-medium text-[#444444]">
@@ -150,7 +156,9 @@ export function ForgotPasswordForm() {
       {step === "reset" && (
         <form onSubmit={resetPassword} className="space-y-4">
           <p className="text-[13px] text-muted-foreground">
-            We emailed a code to <span className="font-medium text-foreground">{email}</span>.
+            If email delivery is configured, a reset code was sent to{" "}
+            <span className="font-medium text-foreground">{email}</span>. No code? Contact the administration office for
+            a secure recovery link.
           </p>
           <div className="space-y-1.5">
             <label htmlFor="code" className="text-[13px] font-medium text-[#444444]">
@@ -168,12 +176,13 @@ export function ForgotPasswordForm() {
           </div>
           <div className="space-y-1.5">
             <label htmlFor="new-password" className="text-[13px] font-medium text-[#444444]">
-              New password
+              New password (at least 15 characters, uppercase, lowercase and a number)
             </label>
             <Input
               id="new-password"
               type="password"
               autoComplete="new-password"
+              minLength={15}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required

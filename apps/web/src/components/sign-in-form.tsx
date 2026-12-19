@@ -39,7 +39,7 @@ function describeError(error: unknown): string {
   if (code.includes("strategy_for_user_invalid") || code.includes("no_password"))
     return "This account has no password set. Contact the University Administration to have it reset.";
   if (code.includes("too_many_requests")) return "Too many attempts — wait a minute and try again.";
-  if (code.includes("banned")) return "This account is deactivated. Contact the coordination office.";
+  if (code.includes("banned")) return "This account is suspended. Contact the coordination office.";
   return textOf(error);
 }
 
@@ -291,12 +291,9 @@ export function SignInForm() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-3 text-[13px]">
+            <div className="flex items-center justify-end gap-3 text-[13px]">
               <a href="/forgot-password" className="font-medium text-primary hover:underline">
                 Forgot password?
-              </a>
-              <a href="/sign-up" className="font-medium text-primary hover:underline">
-                New student? Register
               </a>
             </div>
 
@@ -315,10 +312,8 @@ export function SignInForm() {
       <p className="mt-6 text-center text-xs text-muted-foreground">
         One sign-in for every role — each lands on its own dashboard.
         <br />
-        New student?{" "}
-        <a href="/sign-up" className="font-medium text-primary hover:underline">
-          Create your UniSphere account
-        </a>
+        University accounts are issued by the administration; new students activate with the link sent to their
+        university email.
         <br />
         Trouble signing in? Contact the coordination office.
       </p>

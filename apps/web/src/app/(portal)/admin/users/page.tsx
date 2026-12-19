@@ -31,32 +31,36 @@ type UserRow = {
   employeeId: string | null;
   clerkId: string;
   isActive: boolean;
+  accountStatus: "PENDING_ACTIVATION" | "ACTIVE" | "SUSPENDED";
   createdAt: Date;
 };
 
-type SetupState = "LINKED" | "INVITED" | "DEACTIVATED";
+type SetupState = "LINKED" | "PENDING_ACTIVATION" | "SUSPENDED" | "INVITED";
 
 /**
- * Goal §5.10 — account-setup status derived server-side from the stored row:
- * a `pending:` clerkId means the invitation exists but nobody has linked yet,
- * an inactive row is deactivated, everything else is linked and active.
+ * Account-setup status derived server-side from the stored row:
+ * pending activation/suspended come from the account status; a legacy
+ * `pending:` clerkId means no Clerk identity has been attached yet.
  */
-function accountSetupState(user: { clerkId: string; isActive: boolean }): SetupState {
+function accountSetupState(user: { clerkId: string; isActive: boolean; accountStatus: string }): SetupState {
+  if (user.accountStatus === "PENDING_ACTIVATION") return "PENDING_ACTIVATION";
+  if (user.accountStatus === "SUSPENDED") return "SUSPENDED";
   if (user.clerkId.startsWith("pending:")) return "INVITED";
-  if (!user.isActive) return "DEACTIVATED";
   return "LINKED";
 }
 
 const SETUP_LABELS: Record<SetupState, string> = {
   LINKED: "Linked & active",
+  PENDING_ACTIVATION: "Pending activation",
+  SUSPENDED: "Suspended",
   INVITED: "Invited — not linked",
-  DEACTIVATED: "Deactivated",
 };
 
 const SETUP_CLASSES: Record<SetupState, string> = {
   LINKED: "border-success/25 bg-success/10 text-success",
+  PENDING_ACTIVATION: "border-warning/30 bg-warning/10 text-warning",
+  SUSPENDED: "border-destructive/30 bg-destructive/10 text-destructive",
   INVITED: "border-warning/30 bg-warning/10 text-warning",
-  DEACTIVATED: "border-destructive/30 bg-destructive/10 text-destructive",
 };
 
 export default async function AdminUsersPage({
@@ -123,6 +127,7 @@ export default async function AdminUsersPage({
           employeeId: true,
           clerkId: true,
           isActive: true,
+          accountStatus: true,
           createdAt: true,
         },
       }),
@@ -320,7 +325,7 @@ export default async function AdminUsersPage({
                           </TableCell>
                           <TableCell className="text-xs text-muted-foreground">{identity || "—"}</TableCell>
                           <TableCell>
-                            <StatusBadge status={u.isActive ? "ACTIVE" : "DEACTIVATED"} />
+                            <StatusBadge status={u.accountStatus} />
                           </TableCell>
                           <TableCell>
                             <Badge variant="outline" className={SETUP_CLASSES[setup]}>

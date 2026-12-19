@@ -8,6 +8,7 @@ export type AccountCredentials = {
   /** True when Clerk accepted the initial password. */
   passwordSet: boolean;
   initialPassword?: string;
+  accountStatus?: "PENDING_ACTIVATION" | "ACTIVE" | "SUSPENDED";
   loginUrl: string;
   activationUrl?: string;
   emailSent: boolean;

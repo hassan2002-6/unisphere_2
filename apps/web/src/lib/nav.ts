@@ -181,6 +181,7 @@ export const NAV_BY_ROLE: Record<Role, NavSection[]> = {
       title: "FYP",
       items: [
         { label: "Requests Inbox", href: "/fyphead", icon: Inbox },
+        { label: "Complaints", href: "/fyphead/complaints", icon: MessageSquareWarning },
         { label: "FYP Applications", href: "/admin/fyp", icon: BookOpen },
         { label: "Review Queue", href: "/reviews", icon: FileSearch },
         { label: "Students", href: "/coordinator/students", icon: UserSearch },

@@ -142,9 +142,6 @@ export default async function Home() {
           </nav>
           <div className="flex items-center gap-2">
             <Show when="signed-out">
-              <Link href="/sign-up" className="hidden text-sm font-medium text-primary hover:underline sm:inline">
-                Register
-              </Link>
               <Button asChild>
                 <Link href="/sign-in">
                   Sign in
@@ -202,7 +199,7 @@ export default async function Home() {
                       </Link>
                     </Button>
                     <Button size="lg" variant="secondary" asChild>
-                      <Link href="/sign-up">Register as a student</Link>
+                      <Link href="#roles">Who uses UniSphere?</Link>
                     </Button>
                     <Button size="lg" variant="outline" asChild>
                       <Link href="#features">See what&apos;s inside</Link>

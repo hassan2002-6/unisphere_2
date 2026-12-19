@@ -1426,11 +1426,17 @@ export async function applyAiClashResolution(actor: User, action: AiClashAction)
       });
 
       if (action.clashKey) {
-        await prisma.clashResolution.upsert({
-          where: { key: action.clashKey },
-          update: { note: note.slice(0, 500), resolvedById: actor.id, resolvedAt: new Date() },
-          create: { key: action.clashKey, note: note.slice(0, 500), resolvedById: actor.id },
-        });
+        // Best-effort post-commit ledger write: the reassignment transaction
+        // already succeeded, so a ledger failure must not report the fix failed.
+        try {
+          await prisma.clashResolution.upsert({
+            where: { key: action.clashKey },
+            update: { note: note.slice(0, 500), resolvedById: actor.id, resolvedAt: new Date() },
+            create: { key: action.clashKey, note: note.slice(0, 500), resolvedById: actor.id },
+          });
+        } catch (error) {
+          console.error("[ai] clash resolution ledger failed:", error instanceof Error ? error.message : String(error));
+        }
       }
       if (report && report.status === "OPEN") {
         await notifyUser(report.reportedById, {

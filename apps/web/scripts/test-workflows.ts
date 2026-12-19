@@ -32,6 +32,7 @@ import {
   sendMessage,
 } from "@/server/services/messages";
 import { listAudit, recordAudit } from "@/server/services/audit";
+import { deleteClerkUser } from "@/server/clerk-admin";
 import {
   applyIssueCorrection,
   createIssue,
@@ -51,10 +52,11 @@ import {
   saveSlot,
 } from "@/server/services/timetable-manage";
 import { deleteExam, saveExam } from "@/server/services/exam-manage";
-import { decideFyp, addFypProgressUpdate, requestFypChanges, resubmitFypApplication } from "@/server/services/fyp";
+import { decideFyp, createFypApplication, addFypProgressUpdate, requestFypChanges, resubmitFypApplication } from "@/server/services/fyp";
 import {
   createAccount,
   initiateAccountRecovery,
+  resendActivationEmail,
   resolveLoginIdentifier,
   setAccountActive,
 } from "@/server/services/accounts";
@@ -73,13 +75,16 @@ import {
   countUnreadComplaints,
   createComplaint,
   getComplaint,
+  getComplaintAttachment,
   listInboxComplaints,
   listManagedComplaints,
   markComplaintRead,
   replyToComplaint,
 } from "@/server/services/complaints";
 import { createComplaintCategory, upsertComplaintRoute } from "@/server/services/complaints-admin";
-import { decideSubmission, getSubmissionAttachment, getSubmissionPdfData, resubmitForm, submitForm } from "@/server/services/forms";
+import { decideSubmission, getSubmissionAttachment, getSubmissionPdfData, resubmitForm, submitForm, withdrawSubmission } from "@/server/services/forms";
+import { notifyRole } from "@/server/services/notifications";
+import { ask } from "@/server/ai/assistant";
 import { ServiceError } from "@/server/services/forms";
 import { getAvatarImage, removeAvatar, setAvatar, updateOwnProfile } from "@/server/services/profiles";
 import { getAdmitCardRule, getEligibility, missingPrerequisites, setAdmitCardRule } from "@/server/services/admit-cards";
@@ -806,13 +811,18 @@ async function main() {
   cleanup.accountIds.push(created.userId);
   ok("admin created the account with an institutional ID", created.institutionalId.length > 0, created.institutionalId);
   ok("no Clerk invitation is sent for the test account", created.invitation === "skipped");
-
-  const resolved = await resolveLoginIdentifier(created.institutionalId);
   ok(
-    "the University ID resolves to the account email",
-    resolved?.email === probeEmail,
-    resolved ? "resolved" : "no match",
+    "a new account starts in Pending Activation with no password or QR yet",
+    created.accountStatus === "PENDING_ACTIVATION" && created.passwordWasSet === false && !created.initialPassword && !created.qrUrl,
+    created.accountStatus,
   );
+  ok(
+    "the new account carries a single-use activation link",
+    Boolean(created.activationUrl && created.activationUrl.includes("/activate?__clerk_ticket=")),
+    "link withheld from logs",
+  );
+  const pendingResolved = await resolveLoginIdentifier(created.institutionalId);
+  ok("a pending account cannot sign in before activation", pendingResolved === null, pendingResolved ? "resolved unexpectedly" : "blocked");
   ok("an unknown University ID resolves to nothing", (await resolveLoginIdentifier("S99ZZZ999")) === null);
 
   await expectThrow("students cannot create accounts", async () =>
@@ -827,40 +837,49 @@ async function main() {
     pendingLink.url.includes("/activate?__clerk_ticket="),
     "link withheld from logs",
   );
-  // The call creates the missing Clerk identity; remove it so the instance stays clean.
-  if (process.env.CLERK_SECRET_KEY) {
-    try {
-      const page = await (
-        await fetch("https://api.clerk.com/v1/users?limit=100", { headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` } })
-      ).json();
-      const match = (Array.isArray(page) ? page : []).find((u: { email_addresses?: { email_address?: string }[] }) =>
-        (u.email_addresses ?? []).some((e) => e.email_address?.toLowerCase() === probeEmail.toLowerCase()),
-      );
-      if (match) {
-        await fetch(`https://api.clerk.com/v1/users/${match.id}`, {
-          method: "DELETE",
-          headers: { Authorization: `Bearer ${process.env.CLERK_SECRET_KEY}` },
-        });
-      }
-    } catch {
-      // cleanup is best-effort
-    }
-  }
+  const resent = await resendActivationEmail(admin, created.userId);
+  ok(
+    "resend issues a fresh single-use link and reports SMTP honestly",
+    resent.url.includes("/activate?__clerk_ticket=") &&
+      (resent.emailDelivery.sent || resent.emailDelivery.reason === "smtp_not_configured" || resent.emailDelivery.reason === "send_failed"),
+    resent.emailDelivery.sent ? "email accepted by SMTP" : `email not sent (${resent.emailDelivery.reason})`,
+  );
 
   await setAccountActive(admin, created.userId, false);
   const deactivated = await prisma.user.findUniqueOrThrow({ where: { id: created.userId } });
-  ok("deactivation flips isActive and hides the ID from login resolution", deactivated.isActive === false && (await resolveLoginIdentifier(created.institutionalId)) === null);
-
-  await setAccountActive(admin, created.userId, true);
+  ok(
+    "suspending flips status/isActive and hides the ID from login resolution",
+    deactivated.isActive === false &&
+      deactivated.accountStatus === "SUSPENDED" &&
+      (await resolveLoginIdentifier(created.institutionalId)) === null,
+  );
+  const reactivatedPending = await setAccountActive(admin, created.userId, true);
   const reactivated = await prisma.user.findUniqueOrThrow({ where: { id: created.userId } });
-  ok("reactivation restores sign-in", reactivated.isActive === true && (await resolveLoginIdentifier(created.institutionalId)) !== null);
+  ok(
+    "reactivating a never-activated account returns it to Pending Activation (never bypasses the student's password)",
+    reactivatedPending.status === "PENDING_ACTIVATION" &&
+      reactivated.accountStatus === "PENDING_ACTIVATION" &&
+      reactivated.isActive === false &&
+      (await resolveLoginIdentifier(created.institutionalId)) === null,
+  );
+
+  // Simulate the post-activation state for the remaining lifecycle checks.
+  await prisma.user.update({
+    where: { id: created.userId },
+    data: { accountStatus: "ACTIVE", isActive: true, activatedAt: new Date() },
+  });
+  ok("an active account resolves for sign-in", (await resolveLoginIdentifier(created.institutionalId)) !== null);
+  await setAccountActive(admin, created.userId, false);
+  await setAccountActive(admin, created.userId, true);
+  const activeAgain = await prisma.user.findUniqueOrThrow({ where: { id: created.userId } });
+  ok("suspending and reactivating an activated account restores sign-in", activeAgain.isActive === true && activeAgain.accountStatus === "ACTIVE");
 
   const recovery = await initiateAccountRecovery(admin, student.id);
   ok("recovery mints a single-use sign-in ticket", recovery.url.includes("ticket="), "link withheld from logs");
   const accountAudit = await listAudit({ take: 200 });
   ok(
     "account lifecycle is audited",
-    ["account.create", "account.deactivate", "account.activate", "account.activation_link"].every((a) =>
+    ["account.create", "account.suspend", "account.activate", "account.activation_link", "account.activation_resend"].every((a) =>
       accountAudit.some((t) => t.action === a && t.createdAt >= RUN_STARTED),
     ),
   );
@@ -1639,8 +1658,261 @@ async function main() {
     (await prisma.studentProfile.findUniqueOrThrow({ where: { id: prof.id } })).section === origSection,
   );
 
+  // ── 23. Communication, authorization and AI regressions ──────────────────
+  console.log("\n23. Communication, authorization and AI regressions");
+
+  // FYP applications are student-only at the service boundary.
+  for (const [label, actor] of [
+    ["faculty", faculty],
+    ["coordinator", coordinator],
+    ["FYP head", fyphead],
+    ["admin", admin],
+  ] as const) {
+    await expectThrow(`${label} cannot submit an FYP application`, async () =>
+      createFypApplication(actor, {
+        title: "E2E unauthorized FYP application",
+        domain: "AI",
+        description: "This is a long enough description for the unauthorized FYP submission boundary check to reach the role guard.",
+        technologies: "Next.js",
+        groupName: "Boundary Check",
+        members: "Test Member",
+        registrationNos: "S22CSC999",
+        department: "Computer Science",
+        semester: "5",
+      }),
+    );
+  }
+
+  // Reviewer decisions must not overwrite a withdrawn or already-decided form.
+  if (tpl) {
+    type FSpec21 = { name: string; type: string; required: boolean; options?: string[] };
+    const specs21 = (tpl.fields as FSpec21[]).filter((f) => f && typeof f.name === "string");
+    const buildPayload21 = () => {
+      const payload: Record<string, unknown> = {};
+      for (const f of specs21) {
+        if (!f.required) continue;
+        payload[f.name] =
+          f.type === "number" ? 7 : f.type === "date" ? "2026-07-07" : f.type === "select" ? (f.options?.[0] ?? "Yes") : f.type === "checkbox" ? true : "E2E boundary test entry";
+      }
+      return payload;
+    };
+    const withdrawn = await submitForm(student, tpl.key, buildPayload21());
+    cleanup.formSubmissionIds.push(withdrawn.id);
+    await withdrawSubmission(student, withdrawn.id);
+    await expectThrow("reviewer cannot decide a withdrawn form", async () =>
+      decideSubmission(coordinator, withdrawn.id, "APPROVED", "Should not apply"),
+    );
+    ok(
+      "withdrawn form remains WITHDRAWN",
+      (await prisma.formSubmission.findUniqueOrThrow({ where: { id: withdrawn.id } })).status === "WITHDRAWN",
+    );
+    const correctionsForm = await submitForm(student, tpl.key, buildPayload21());
+    cleanup.formSubmissionIds.push(correctionsForm.id);
+    await decideSubmission(coordinator, correctionsForm.id, "CORRECTIONS_REQUESTED", "Please revise");
+    await expectThrow("reviewer cannot approve a form that is awaiting corrections", async () =>
+      decideSubmission(coordinator, correctionsForm.id, "APPROVED", "Should not apply"),
+    );
+    ok(
+      "corrections-requested form remains CORRECTIONS_REQUESTED",
+      (await prisma.formSubmission.findUniqueOrThrow({ where: { id: correctionsForm.id } })).status === "CORRECTIONS_REQUESTED",
+    );
+  }
+
+  // Issue references must not collide after a gap is created by deletion.
+  const issueRefA = await createIssue(student, {
+    kind: "SECTION_CORRECTION",
+    title: `E2E reference gap A ${Date.now()}`,
+    details: "Automated reference allocation check: creating the first issue so a later deletion leaves a numeric gap.",
+  });
+  cleanup.issueIds.push(issueRefA.id);
+  const issueRefB = await createIssue(student, {
+    kind: "SECTION_CORRECTION",
+    title: `E2E reference gap B ${Date.now()}`,
+    details: "Automated reference allocation check: creating the second issue before removing the first one.",
+  });
+  cleanup.issueIds.push(issueRefB.id);
+  await prisma.studentIssue.delete({ where: { id: issueRefA.id } });
+  const issueRefC = await createIssue(student, {
+    kind: "SECTION_CORRECTION",
+    title: `E2E reference gap C ${Date.now()}`,
+    details: "Automated reference allocation check: the next reference must be higher than the surviving one.",
+  });
+  cleanup.issueIds.push(issueRefC.id);
+  ok(
+    "issue reference allocation is unique after a deletion gap",
+    issueRefC.reference !== issueRefB.reference && issueRefC.reference !== issueRefA.reference,
+    `${issueRefB.reference} → ${issueRefC.reference}`,
+  );
+
+  // A closed/rejected issue cannot have its student record corrected.
+  await prisma.studentIssue.update({ where: { id: issueRefB.id }, data: { status: "REJECTED" } });
+  await expectThrow("closed issue cannot be corrected", async () =>
+    applyIssueCorrection(coordinator, issueRefB.id, "section", "C"),
+  );
+  ok(
+    "rejected issue stays rejected after the refused correction",
+    (await prisma.studentIssue.findUniqueOrThrow({ where: { id: issueRefB.id } })).status === "REJECTED",
+  );
+
+  // FYP Head as explicit To recipient: can read and act; notifications link to detail.
+  const headComplaint = await createComplaint(student, {
+    subject: "E2E — FYP Head explicit To recipient",
+    category: "Other",
+    description: "Workflow check: a complaint addressed directly to the FYP Head must be actionable by that office.",
+    toIds: [fyphead.id],
+  });
+  cleanup.complaintIds.push(headComplaint.id);
+  const headComplaintView = await getComplaint(fyphead, headComplaint.id);
+  ok(
+    "FYP Head as To recipient can act on the complaint",
+    headComplaintView.canAct === true && headComplaintView.myRecipient?.role === "TO",
+  );
+  await actOnComplaint(fyphead, headComplaint.id, "acknowledge", { comment: "FYP Head office received this complaint." });
+  await actOnComplaint(fyphead, headComplaint.id, "respond", { comment: "FYP Head response: the request is under review." });
+  const headComplaintAfter = await prisma.complaint.findUniqueOrThrow({ where: { id: headComplaint.id } });
+  ok(
+    "FYP Head acknowledgement claims and updates the complaint",
+    headComplaintAfter.status === "IN_REVIEW" && headComplaintAfter.assignedToId === fyphead.id,
+  );
+  const studentHeadView = await getComplaint(student, headComplaint.id);
+  ok(
+    "student sees the FYP Head response",
+    studentHeadView.events.some((e) => e.comment?.includes("FYP Head response")),
+  );
+  ok(
+    "FYP Head complaint notification links to the detail page",
+    (await prisma.notification.count({
+      where: { userId: fyphead.id, type: "COMPLAINT", link: `/complaints/${headComplaint.id}`, createdAt: { gte: RUN_STARTED } },
+    })) >= 1,
+  );
+
+  // Forwarding materialises a recipient row and student replies reach recipients.
+  const forwardedComplaint = await createComplaint(student, {
+    subject: "E2E — Forwarded complaint",
+    category: "Other",
+    description: "Workflow check: forwarding must create a recipient row and subsequent replies must notify the receiving office.",
+    toIds: [faculty.id],
+    ccIds: [coordinator.id],
+  });
+  cleanup.complaintIds.push(forwardedComplaint.id);
+  await actOnComplaint(faculty, forwardedComplaint.id, "forward", {
+    toUserId: fyphead.id,
+    comment: "Passing this to the FYP Head office.",
+  });
+  const forwardedRow = await prisma.complaintRecipient.findUnique({
+    where: { complaintId_userId: { complaintId: forwardedComplaint.id, userId: fyphead.id } },
+  });
+  ok("forwarding creates a To recipient row for the target", forwardedRow?.role === "TO");
+  ok(
+    "forwarded complaint lands in the target's inbox",
+    (await listInboxComplaints(fyphead, { view: "inbox" })).items.some((c) => c.id === forwardedComplaint.id),
+  );
+  const forwardedView = await getComplaint(fyphead, forwardedComplaint.id);
+  ok("forwarded recipient can open and act on the complaint", forwardedView.canAct === true);
+  await actOnComplaint(fyphead, forwardedComplaint.id, "respond", { comment: "Forwarded office received the case." });
+  const beforeReplyNotice = await prisma.notification.count({
+    where: { userId: fyphead.id, title: { startsWith: "Reply on" }, link: `/complaints/${forwardedComplaint.id}` },
+  });
+  await replyToComplaint(student, forwardedComplaint.id, "Additional detail for the forwarded complaint.");
+  const afterReplyNotice = await prisma.notification.count({
+    where: { userId: fyphead.id, title: { startsWith: "Reply on" }, link: `/complaints/${forwardedComplaint.id}` },
+  });
+  ok("student reply notifies the forwarded To recipient", afterReplyNotice > beforeReplyNotice);
+  ok(
+    "forwarding sends the CC recipients an update",
+    (await prisma.notification.count({
+      where: { userId: coordinator.id, title: { endsWith: "forwarded" }, link: `/complaints/${forwardedComplaint.id}`, createdAt: { gte: RUN_STARTED } },
+    })) >= 1,
+  );
+
+  // Complaint attachment access follows recipient visibility, not just role.
+  const attachmentComplaint = await createComplaint(student, {
+    subject: "E2E — Attachment access",
+    category: "Other",
+    description: "Workflow check: a To recipient can download the supporting document, unrelated staff cannot.",
+    toIds: [fyphead.id],
+    attachment: { name: "e2e-note.txt", mime: "text/plain", data: Buffer.from("attachment probe") },
+  });
+  cleanup.complaintIds.push(attachmentComplaint.id);
+  const attachmentBytes = await getComplaintAttachment(fyphead, attachmentComplaint.id);
+  ok("complaint recipient can download the attachment", Buffer.from(attachmentBytes.data).toString() === "attachment probe");
+  await expectThrow("unrelated staff cannot download a recipient-only attachment", async () =>
+    getComplaintAttachment(faculty3, attachmentComplaint.id),
+  );
+
+  // Role fan-out skips inactive/pending accounts; suspension is communicated.
+  const stamp21 = Date.now();
+  const tempUser = await prisma.user.create({
+    data: {
+      clerkId: `pending:e2e-inactive-${stamp21}`,
+      email: `e2e.inactive.${stamp21}@shu.edu.pk`,
+      name: "Inactive Fan-out Probe",
+      role: "FACULTY",
+      department: "Computer Science",
+      isActive: false,
+      accountStatus: "PENDING_ACTIVATION",
+      activatedAt: null,
+    },
+  });
+  cleanup.accountIds.push(tempUser.id);
+  await notifyRole("FACULTY", {
+    type: "SYSTEM",
+    title: "E2E inactive fan-out probe",
+    body: "This must not be delivered to an inactive account.",
+    link: "/notifications",
+  });
+  ok(
+    "role notifications skip inactive accounts",
+    (await prisma.notification.count({ where: { userId: tempUser.id, title: "E2E inactive fan-out probe" } })) === 0,
+  );
+  await prisma.user.update({
+    where: { id: tempUser.id },
+    data: { isActive: true, accountStatus: "ACTIVE", activatedAt: new Date() },
+  });
+  await setAccountActive(admin, tempUser.id, false);
+  ok(
+    "suspending an account stores SUSPENDED and notifies the holder",
+    (await prisma.user.findUniqueOrThrow({ where: { id: tempUser.id } })).accountStatus === "SUSPENDED" &&
+      (await prisma.notification.count({
+        where: { userId: tempUser.id, title: "Your UniSphere account was suspended", createdAt: { gte: RUN_STARTED } },
+      })) >= 1,
+  );
+  await setAccountActive(admin, tempUser.id, true);
+  ok(
+    "reactivating an account restores ACTIVE and notifies the holder",
+    (await prisma.user.findUniqueOrThrow({ where: { id: tempUser.id } })).accountStatus === "ACTIVE" &&
+      (await prisma.notification.count({
+        where: { userId: tempUser.id, title: "Your UniSphere account was reactivated", createdAt: { gte: RUN_STARTED } },
+      })) >= 1,
+  );
+
+  // Assistant session ownership is checked before any message write.
+  const foreignSession = await prisma.chatSession.create({
+    data: { userId: student2.id, title: "E2E foreign session ownership probe" },
+  });
+  try {
+    await expectThrow("assistant refuses a session owned by another user", async () =>
+      ask(student, foreignSession.id, "What is the attendance policy?"),
+    );
+    ok(
+      "no message is appended to the foreign session",
+      (await prisma.chatMessage.count({ where: { sessionId: foreignSession.id } })) === 0,
+    );
+  } finally {
+    await prisma.chatSession.delete({ where: { id: foreignSession.id } });
+  }
+
   // ── Cleanup ───────────────────────────────────────────────────────────────
   console.log("\nCleanup");
+  // Remove Clerk identities created for probe accounts (keep fixture rows' pending ids out).
+  const testAccounts = await prisma.user.findMany({
+    where: { id: { in: cleanup.accountIds } },
+    select: { clerkId: true },
+  });
+  for (const row of testAccounts) {
+    if (!row.clerkId.startsWith("pending:")) await deleteClerkUser(row.clerkId).catch(() => {});
+  }
+
   const removed = {
     attendance: (
       await prisma.attendanceRecord.deleteMany({

@@ -26,6 +26,9 @@ export async function createFypApplication(
     semester: string;
   },
 ) {
+  if (!can(user.role, "fyp.submit")) {
+    throw new ServiceError("forbidden", "Only students can submit FYP applications", 403);
+  }
   if (input.title.trim().length < 6) throw new ServiceError("validation_error", "Title is too short", 422);
   if (input.description.trim().length < 50) {
     throw new ServiceError("validation_error", "Describe the project in at least 50 characters", 422);

@@ -7,7 +7,7 @@ import { createFypApplication, decideFyp, requestFypChanges, resubmitFypApplicat
 import { ServiceError } from "@/server/services/forms";
 
 export async function createFypAction(formData: FormData) {
-  const user = await requireUser();
+  const user = await requireCapability("fyp.submit");
   try {
     await createFypApplication(user, {
       title: String(formData.get("title") ?? ""),

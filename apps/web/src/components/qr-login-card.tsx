@@ -54,8 +54,8 @@ export function QrLoginCard({
           <p className="text-base font-semibold">{name}</p>
           <p className="font-mono text-sm text-muted-foreground">{institutionalId}</p>
           <p className="text-xs text-muted-foreground">
-            The card stays reusable: every scan mints a fresh Clerk sign-in ticket. It expires after 7 days, then the
-            owner can download a new one from Profile.
+            The card stays reusable: every scan mints a fresh single-use Clerk sign-in ticket (never a password). It
+            expires after 7 days; regenerate it from Profile to revoke any older copies immediately.
           </p>
           <div className="flex flex-wrap gap-2 pt-1">
             <Button asChild size="sm" variant="secondary">

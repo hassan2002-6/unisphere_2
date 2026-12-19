@@ -16,7 +16,7 @@ Environment: Windows 10 · Bun 1.4.2 · Node 22 (Vercel) · Next 16.3.6 · Turbo
 
 - Clerk app created via CLI: `app_3JlxYeQtlqJe8WLyhhcVYXB4abC` (dev instance, owner cshassan421@gmail.com).
 - Keys pulled to `apps/web/.env.local` (never committed); env vars set on Vercel for **production + preview**.
-- `src/proxy.ts` (Next 16's middleware) — `clerkMiddleware` protects everything except `/`, `/sign-in/*`, `/sign-up/*`, `/api/health`, `/api/webhooks/clerk`.
+- `src/proxy.ts` (Next 16's middleware) — `clerkMiddleware` protects everything except `/`, `/sign-in/*`, `/api/health`, `/api/webhooks/clerk` (public `/sign-up` was removed).
 - Landing, sign-in/up, dashboard, setup-needed, not-provisioned pages built; role portal shell + RBAC matrix implemented (`src/lib/rbac.ts`, plan §8.1) with 93 passing matrix tests.
 - Role round-trip design: **DB `User.role` is authoritative** (never client metadata); first login attaches the Clerk id to the pre-provisioned (seeded) email row; `AUTO_PROVISION=false` disables auto-creation.
 - Webhook `/api/webhooks/clerk` implemented (Svix-verified). Set `CLERK_WEBHOOK_SECRET` after configuring the endpoint in the Clerk dashboard.

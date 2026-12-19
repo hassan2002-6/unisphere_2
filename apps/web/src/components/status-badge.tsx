@@ -11,6 +11,8 @@ const STATUS_TONE: Record<string, Tone> = {
   COMPLETED: "success",
   ALLOCATED: "success",
   ACTIVE: "success",
+  SUSPENDED: "danger",
+  PENDING_ACTIVATION: "progress",
   OPEN: "success",
   PRESENT: "success",
   // negative / closed
@@ -82,6 +84,8 @@ const FRIENDLY: Record<string, string> = {
   RECOMMENDED: "Recommended",
   ALLOCATED: "Allocated",
   ACTIVE: "Active",
+  SUSPENDED: "Suspended",
+  PENDING_ACTIVATION: "Pending activation",
   DEACTIVATED: "Deactivated",
   CHANGES_REQUESTED: "Changes requested",
   COMPLETED: "Completed",

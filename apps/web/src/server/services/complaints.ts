@@ -554,11 +554,19 @@ export async function actOnComplaint(
       assigneeFromId: complaint.assignedToId,
       assigneeToId: target.id,
     }, { assignedToId: target.id });
+    // Forwarded person must hold a TO recipient row: this grants record-level
+    // access/action rights (including roles without global complaints.manage)
+    // and puts the case in their recipient inbox.
+    await prisma.complaintRecipient.upsert({
+      where: { complaintId_userId: { complaintId: id, userId: target.id } },
+      update: { role: "TO", readAt: null },
+      create: { complaintId: id, userId: target.id, role: "TO" },
+    });
     await notifyUser(target.id, {
       type: "COMPLAINT",
       title: `Complaint forwarded to you (${complaint.refNo})`,
       body: `${user.name} forwarded "${complaint.subject}".${comment ? ` Note: ${comment}` : ""}`,
-      link: "/coordinator/complaints",
+      link: `/complaints/${id}`,
     });
     await notifyUser(complaint.submittedById, {
       type: "COMPLAINT",
@@ -566,6 +574,16 @@ export async function actOnComplaint(
       body: `Your complaint is now with ${target.name}.`,
       link: `/complaints/${id}`,
     });
+    for (const recipient of complaint.recipients) {
+      if (recipient.role === "CC" && recipient.userId !== target.id) {
+        await notifyUser(recipient.userId, {
+          type: "COMPLAINT",
+          title: `${complaint.refNo} forwarded`,
+          body: `"${complaint.subject}" was forwarded to ${target.name}.`,
+          link: `/complaints/${id}`,
+        }).catch(() => undefined);
+      }
+    }
     await recordAudit({ actorId: user.id, action: "complaint.forward", entity: "Complaint", entityId: id, summary: `${complaint.refNo} → ${target.name}` });
     return updated;
   }
@@ -585,11 +603,16 @@ export async function actOnComplaint(
     assigneeFromId: complaint.assignedToId,
     assigneeToId: escaper.id,
   }, { assignedToId: escaper.id, priority: "HIGH" });
+  await prisma.complaintRecipient.upsert({
+    where: { complaintId_userId: { complaintId: id, userId: escaper.id } },
+    update: { role: "TO", readAt: null },
+    create: { complaintId: id, userId: escaper.id, role: "TO" },
+  });
   await notifyUser(escaper.id, {
     type: "COMPLAINT",
     title: `Escalated complaint (${complaint.refNo})`,
     body: `"${complaint.subject}" was escalated by ${user.name}.`,
-    link: "/coordinator/complaints",
+    link: `/complaints/${id}`,
   });
   await notifyUser(complaint.submittedById, {
     type: "COMPLAINT",
@@ -613,7 +636,10 @@ export async function addInternalNote(user: User, id: string, note: string) {
 
 /** Submitter replies while the complaint is awaiting information (or to add detail). */
 export async function replyToComplaint(user: User, id: string, comment: string) {
-  const complaint = await prisma.complaint.findUnique({ where: { id } });
+  const complaint = await prisma.complaint.findUnique({
+    where: { id },
+    include: { recipients: { select: { userId: true } } },
+  });
   if (!complaint || complaint.submittedById !== user.id) throw new ServiceError("not_found", "Complaint not found", 404);
   const text = comment.trim().slice(0, 2000);
   if (text.length < 2) throw new ServiceError("validation_error", "Reply is too short", 422);
@@ -631,12 +657,16 @@ export async function replyToComplaint(user: User, id: string, comment: string) 
         events: { create: { actorId: user.id, status, kind: "RESPONSE", visibility: "PUBLIC", comment: text } },
       },
     });
-    if (complaint.assignedToId) {
-      await notifyUser(complaint.assignedToId, {
+    for (const recipientId of new Set([
+      ...complaint.recipients.map((r) => r.userId),
+      ...(complaint.assignedToId ? [complaint.assignedToId] : []),
+    ])) {
+      if (recipientId === user.id) continue;
+      await notifyUser(recipientId, {
         type: "COMPLAINT",
         title: `Reply on ${complaint.refNo}`,
         body: `${user.name}: ${text.slice(0, 140)}`,
-        link: "/coordinator/complaints",
+        link: `/complaints/${id}`,
       }, tx);
     }
     return updated;
@@ -645,9 +675,15 @@ export async function replyToComplaint(user: User, id: string, comment: string) 
 
 /** Attachment bytes — submitter or manager only. */
 export async function getComplaintAttachment(user: User, id: string) {
-  const c = await prisma.complaint.findUnique({ where: { id } });
+  const c = await prisma.complaint.findUnique({
+    where: { id },
+    include: { recipients: { select: { userId: true } } },
+  });
   if (!c?.attachmentData || !c.attachmentName) throw new ServiceError("not_found", "No attachment", 404);
-  if (c.submittedById !== user.id && !canManage(user, c)) throw new ServiceError("forbidden", "Not allowed", 403);
+  const isRecipient = c.recipients.some((r) => r.userId === user.id);
+  if (c.submittedById !== user.id && !canManage(user, c) && !isRecipient) {
+    throw new ServiceError("forbidden", "Not allowed", 403);
+  }
   return { fileName: c.attachmentName, mime: c.attachmentMime ?? "application/octet-stream", data: c.attachmentData };
 }
 

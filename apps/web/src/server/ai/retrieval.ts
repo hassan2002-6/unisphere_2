@@ -31,7 +31,7 @@ export async function retrieveKnowledge(query: string, limit = 5): Promise<Sourc
   const q = query.trim();
   if (q.length < 2) return [];
 
-  const tokens = Array.from(
+  const rawTokens = Array.from(
     new Set(
       q
         .toLowerCase()
@@ -39,7 +39,20 @@ export async function retrieveKnowledge(query: string, limit = 5): Promise<Sourc
         .map((t) => t.replace(/^[.+-]+|[.+-]+$/g, ""))
         .filter((t) => t.length >= 3 && !STOPWORDS.has(t)),
     ),
-  ).slice(0, 10);
+  );
+  // Word-stem bridge: "exam" and "examination" are different FTS lexemes, so
+  // "what is the exam policy?" used to miss the Examination Rules document.
+  const TOKEN_ALIASES: Record<string, string[]> = {
+    exam: ["examination", "examinations"],
+    exams: ["examination", "exams"],
+    examination: ["exam"],
+    examinations: ["exam"],
+    gpu: ["graphics"],
+    fyp: ["project"],
+    lab: ["laboratory"],
+  };
+  const expanded = rawTokens.flatMap((t) => [t, ...(TOKEN_ALIASES[t] ?? [])]);
+  const tokens = Array.from(new Set(expanded)).slice(0, 14);
 
   try {
     if (tokens.length > 0) {
@@ -61,14 +74,15 @@ export async function retrieveKnowledge(query: string, limit = 5): Promise<Sourc
     }
 
     // ILIKE fallback (accent/short-word queries that FTS tokenisation drops).
-    const needle = `%${q.replace(/[%_]/g, "")}%`;
-    const first = tokens[0] ?? q;
+    // Match the full phrase only — matching a single generic token pulled
+    // irrelevant documents for out-of-scope questions (e.g. "cricket match").
+    const needle = `%${q.replace(/[%_]/g, "").slice(0, 120)}%`;
     return await prisma.$queryRaw<{ title: string; source: string; snippet: string }[]>`
       SELECT "title",
              "source",
              LEFT("content", 400) AS "snippet"
       FROM "KnowledgeDoc"
-      WHERE "content" ILIKE ${needle} OR "title" ILIKE ${needle} OR "content" ILIKE ${`%${first}%`}
+      WHERE "content" ILIKE ${needle} OR "title" ILIKE ${needle}
       LIMIT ${limit}
     `;
   } catch {

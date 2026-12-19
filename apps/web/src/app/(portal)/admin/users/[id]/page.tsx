@@ -9,7 +9,7 @@ import { listAccountHistory } from "@/server/services/accounts";
 import { buildQrCard } from "@/server/qr-auth";
 import { PageHeader } from "@/components/page-header";
 import { SubmitButton } from "@/components/submit-button";
-import { AccountStatusButton, AdminPhotoCard, EditAccountForm, RecoveryLinkButton, ResetPasswordButton } from "@/components/admin-account-forms";
+import { AccountStatusButton, AdminPhotoCard, EditAccountForm, RecoveryLinkButton, ResendActivationButton, ResetPasswordButton } from "@/components/admin-account-forms";
 import { QrLoginCard } from "@/components/qr-login-card";
 import { renderChangeDetail } from "@/lib/audit-format";
 import { StatusBadge } from "@/components/status-badge";
@@ -37,13 +37,15 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
   const isMe = user.id === me.id;
   const identity = user.registrationNo ?? user.employeeId ?? "—";
   let qr: Awaited<ReturnType<typeof buildQrCard>> | null = null;
-  try {
-    qr = await buildQrCard(
-      { id: user.id, role: user.role, registrationNo: user.registrationNo, employeeId: user.employeeId },
-      await appBaseUrl(),
-    );
-  } catch (error) {
-    console.error("QR card generation failed:", error);
+  if (user.accountStatus === "ACTIVE" && user.isActive) {
+    try {
+      qr = await buildQrCard(
+        { id: user.id, role: user.role, registrationNo: user.registrationNo, employeeId: user.employeeId, qrVersion: user.qrVersion },
+        await appBaseUrl(),
+      );
+    } catch (error) {
+      console.error("QR card generation failed:", error);
+    }
   }
 
   return (
@@ -191,7 +193,7 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
               </div>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-muted-foreground">Status</span>
-                <StatusBadge status={user.isActive ? "ACTIVE" : "DEACTIVATED"} />
+                <StatusBadge status={user.accountStatus} />
               </div>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-muted-foreground">Email</span>
@@ -262,14 +264,35 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              <AccountStatusButton userId={user.id} active={user.isActive} disabled={isMe} />
-              <RecoveryLinkButton userId={user.id} disabled={!user.isActive} />
-              <ResetPasswordButton userId={user.id} disabled={!user.isActive || user.clerkId.startsWith("pending:")} />
+              <AccountStatusButton userId={user.id} status={user.accountStatus} disabled={isMe} />
+              {user.accountStatus === "PENDING_ACTIVATION" ? (
+                <ResendActivationButton userId={user.id} disabled={isMe} />
+              ) : null}
+              {user.accountStatus !== "SUSPENDED" ? (
+                <RecoveryLinkButton userId={user.id} disabled={isMe} />
+              ) : null}
+              <ResetPasswordButton
+                userId={user.id}
+                disabled={isMe || user.accountStatus !== "ACTIVE" || user.clerkId.startsWith("pending:")}
+              />
               <p className="text-xs text-muted-foreground">
-                The activation link opens UniSphere on any device, signs the holder in once and asks them to create
-                their own password — it is single-use and expires in 24 hours, so share it through a private channel.
-                It works even if the invitation e-mail never arrived.
+                Activation and recovery links open UniSphere on any device, sign the holder in once and ask them to set
+                their own password — they are single-use and expire in 24 hours. Email is sent only when SMTP is
+                configured; otherwise copy the private link shown once. QR login becomes available in the holder&apos;s
+                My Profile after the account is Active.
               </p>
+              {user.accountStatus === "PENDING_ACTIVATION" ? (
+                <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                  Pending Activation: no password or QR card exists yet. The student must open an activation link and
+                  choose their own password; the administrator cannot see or set it.
+                </p>
+              ) : null}
+              {user.accountStatus === "SUSPENDED" ? (
+                <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                  Suspended: sign-in and QR login are blocked at Clerk and in the portal. Reactivate the account to
+                  restore access; no records were deleted.
+                </p>
+              ) : null}
             </CardContent>
           </Card>
         </div>

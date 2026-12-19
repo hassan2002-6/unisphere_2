@@ -58,6 +58,14 @@ export async function ask(user: User, sessionId: string, question: string): Prom
   const q = question.trim().slice(0, 1000);
   if (q.length < 2) throw new Error("Question is too short");
 
+  // Ownership check must happen before ANY branch writes ChatMessage rows —
+  // a client-supplied sessionId must never append to another user's thread.
+  const ownedSession = await prisma.chatSession.findFirst({
+    where: { id: sessionId, userId: user.id },
+    select: { id: true },
+  });
+  if (!ownedSession) throw new Error("Session not found");
+
   /**
    * Permission-critical guard, evaluated before retrieval and before any model
    * call so it behaves identically when the AI provider is unavailable.

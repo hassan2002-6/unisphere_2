@@ -258,50 +258,41 @@ Existing names, IDs and role assignments have **not** been replaced or renamed. 
 
 ### Creating or verifying a new account
 
-- **Students:** use the public registration workflow at `/sign-up` (see below). They choose their own password; the server creates the Clerk identity and the `STUDENT` database row plus `StudentProfile` in one workflow.
-- **Staff:** administrators create accounts in `/admin/users` → **Create an account** (or CSV/XLSX import). The result panel provides the credentials, an optional QR quick-login card, and a single-use activation link.
-- **Password recovery:** `/forgot-password` uses Clerk; administrators can issue a fresh activation/recovery link from `/admin/users/[id]`. No password is ever printed in server logs or audit metadata.
+- **Students:** accounts are issued only by the administration/coordination office — there is **no public self-registration**. An administrator (or a coordinator, for `STUDENT` accounts only) creates the account in `/admin/users` → **Create an account**, or via CSV/XLSX import. The account starts as **Pending Activation** with no password.
+- **Staff:** administrators create Faculty, Coordinator, FYP Head and Admin accounts in `/admin/users`.
+- **Activation:** UniSphere issues a single-use, 24-hour `/activate?__clerk_ticket=...` link. The holder opens it, sets their own password (at least 15 characters with uppercase, lowercase and a digit), and only then does the account become **Active**. The admin result panel says truthfully whether an email was delivered; if SMTP is not configured it says “Email was NOT sent” and shows the link once for handover.
+- **QR quick-login:** no QR card is issued while an account is pending. After activation the holder opens **My Profile → My QR Login**, views/downloads the card, and can regenerate/revoke old cards at any time.
+- **Password recovery:** `/forgot-password` uses Clerk where delivery is available; administrators can issue a fresh single-use activation link from `/admin/users/[id]`. No password is ever printed in server logs or audit metadata.
 
 ---
 
-## 7. New student registration
+## 7. Admin-issued student accounts and activation (no public registration)
 
 ### URL and flow
 
-1. Open `/sign-up` (linked from `/sign-in`, the landing page header and the hero).
-2. Enter:
-   - full name;
-   - **university Student ID** (for example `S26CSC001`; must be unique);
-   - **Salim Habib University email** ending in `@shu.edu.pk` (must be unique);
-   - programme and the automatically matched department;
-   - batch year, semester (1–8) and section (A/B/C);
-   - optional phone and personal email;
-   - password and confirmation.
-3. The server validates the application **without accepting any role field**. The account is always created as `STUDENT`.
-4. UniSphere creates the Clerk user with the chosen password, then creates the Neon `User` row and `StudentProfile` in the same workflow. If either side fails, both sides are rolled back.
-5. The student signs in at `/sign-in` with their **Student ID** and password.
-6. If SMTP/Gmail is configured, a welcome email is sent with login details, QR card and an optional activation link. If not configured, the confirmation page explicitly says email delivery is not configured and directs the student to sign in now.
+Public self-registration is disabled — `/sign-up` does not exist. Official accounts are issued by the university:
+
+1. The student provides personal information and email to the administration/coordination office.
+2. An authorized administrator (or a coordinator, for `STUDENT` accounts only) opens `/admin/users` → **Create an account**, or imports a CSV/XLSX roster.
+3. The office assigns the official **Student ID** (for example `S26CSC001`), department/programme/batch/semester/section, and a unique university email (`@shu.edu.pk`).
+4. The server rejects duplicate Student IDs/emails and invalid/incomplete details. Coordinators cannot create staff/admin/FYP Head accounts, and no client can self-select a privileged role.
+5. The account is stored as **Pending Activation**, inactive, with a linked Clerk identity and no password.
+6. UniSphere generates a single-use, 24-hour activation link (`/activate?__clerk_ticket=...`). If SMTP is configured the link is emailed; if not, the admin result panel states **“Email was NOT sent”** and displays the link once for the office to hand to the student. The **Resend activation email** button on the account page issues a fresh link.
+7. The student opens the link on the UniSphere origin, sets their **own** password (15+ characters, uppercase + lowercase + digit), and confirms. The account flips to **Active** with an activation timestamp; no password is ever set or viewed by the admin.
+8. The student signs in at `/sign-in` using their **Student ID** (not email) and password. Pending accounts are routed to `/activate`; suspended accounts are blocked.
 
 ### Validation and safety
 
 - Student ID pattern: `S` + two-digit cohort + programme letters + three digits (e.g. `S26CSC001`).
-- Email domain must be `@shu.edu.pk`.
-- Password must be at least 15 characters with uppercase, lowercase and a number; the confirmation must match.
-- Duplicate email and duplicate Student ID are rejected with clear messages.
-- Registration is rate-limited by client IP in the public server action.
-- Roles, employee IDs and administrative powers cannot be self-assigned.
-- The public page and action are covered by the security guard design; staff/portal pages remain protected by `proxy.ts` and `requireUser`/`requireCapability`.
+- University email domain must be `@shu.edu.pk`; duplicates are rejected with clear messages.
+- Password rule: at least 15 characters with uppercase, lowercase and a digit; confirmation must match.
+- Activation tickets are single-use, expire in 24 hours, and are validated server-side; tampered links fail safely.
+- Role/status changes are admin-only and audited; a never-activated account returns to Pending Activation if an admin tries to reactivate it instead of letting the holder set a password.
+- All portal pages and actions remain protected by `proxy.ts` and `requireUser`/`requireCapability`; record-level checks live in the services.
 
-### Email verification / activation
+### Email delivery honesty
 
-Clerk development instances do not deliver hosted verification emails reliably for `@shu.edu.pk` demo mailboxes. UniSphere therefore:
-
-- creates the Clerk user with a verified university-email requirement at the application layer (`@shu.edu.pk`) and applies Clerk's client-trust bypass for provisioned accounts;
-- includes a single-use UniSphere `/activate?__clerk_ticket=...` link in the welcome email when mail delivery is available;
-- never claims an email was delivered when SMTP is unconfigured;
-- supports administrator-issued recovery links for any account whose email cannot receive a message.
-
-To enable real email verification/delivery, configure Clerk email settings and the SMTP/Gmail environment variables described above. No secret values are stored in this repository.
+Clerk development instances do not reliably deliver invitation/verification email to `@shu.edu.pk` demo mailboxes. UniSphere therefore uses its own `/activate` page and reports delivery truthfully: it never displays “Email sent” when SMTP is absent, and admins can hand over the single-use activation link or use **Resend activation email** / **Issue recovery link**. To enable real email delivery, configure SMTP/Gmail and Clerk email settings using the environment variables above. No secret values are stored in this repository.
 
 ---
 
@@ -315,14 +306,15 @@ Use the verified accounts above. For student actions, remember: **students sign 
 2. Sign out and repeat for `FAC001` → Faculty Portal, `COORD001` → Coordinator Portal, `FYP001` → FYP Head Portal, `ADMIN001` → Administrator Portal.
 3. Try opening `/admin/users` or `/coordinator/timetable` as a student → you are redirected or denied; authorization is enforced server-side.
 
-### 8.2 Student self-registration
+### 8.2 Admin-issued student account activation
 
-1. Open `/sign-up`.
-2. Register with a new unique Student ID, a `@shu.edu.pk` email, academic details and a strong password.
-3. Confirm the success panel; sign in at `/sign-in` using the Student ID and password.
-4. Verify `/dashboard`, `/profile` and `/timetable` render for the new account.
-5. Try registering the same email or Student ID again → duplicate rejection.
-6. Try a non-`shu.edu.pk` email, short password, invalid ID or mismatched department → validation messages.
+1. Sign in as `ADMIN001`; open **Users & Roles** → **Create an account**, choose **Student**, enter name, unique university email and institutional ID (or accept the suggestion). Submit.
+2. Confirm the result panel shows **Pending Activation**, truthfully reports that email was not sent when SMTP is absent, and gives a single-use `/activate?__clerk_ticket=...` link (no initial password is set or shown).
+3. Open the link in a private window; set a strong password (15+ characters, uppercase + lowercase + digit) and confirm.
+4. Confirm the account becomes **Active** and the student can sign in at `/sign-in` using their Student ID + new password.
+5. Open **My Profile** as the new student: confirm the QR quick-login card is available and **Change password** is offered.
+6. From the admin account page confirm **Resend activation email** / **Issue recovery link** issue fresh links. Reusing an old or tampered activation link must fail safely.
+7. Try creating a duplicate email/Student ID, invalid ID, wrong email domain, weak password, or attempting public `/sign-up` → rejected/not found.
 
 ### 8.3 Student complaint → coordinator response
 
@@ -586,9 +578,10 @@ All checks below were actually executed against the finalized tree. No test clai
 
 Use this order for a clean 8–12 minute live demonstration. Sign in beforehand on the presentation machine and keep a private browser window per role.
 
-1. **Landing and registration**
+1. **Landing and sign-in**
    - Open `https://unisphere-hazel.vercel.app/`.
-   - Click **Register as a student**, show the public registration fields and university-email/Student-ID validation. For speed, show the already-verified student account `S22CSC001` rather than creating a live account during the demo unless time permits.
+   - Confirm there is **no public student registration**; accounts are issued by the administration/coordination office (show `/admin/users` creation + Pending Activation link if time permits).
+   - Open `/sign-in` and sign in as `S22CSC001` with Student ID + password.
 2. **Student portal — Ahmed Khan (`S22CSC001`)**
    - Sign in at `/sign-in` with Student ID + password.
    - Show Dashboard, weekly timetable, exam schedule, marks/GPA, attendance and notifications.

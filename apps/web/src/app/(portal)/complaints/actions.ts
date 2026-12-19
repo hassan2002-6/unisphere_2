@@ -59,7 +59,9 @@ export async function createComplaintAction(formData: FormData) {
 /** Recipient actions on a complaint (acknowledge → resolve/forward/escalate…). */
 export async function complaintActionAction(formData: FormData) {
   const user = await requireUser();
-  if (!can(user.role, "complaints.manage")) redirect("/dashboard?denied=1");
+  // Record-level authorization lives in actOnComplaint (assignee, To recipient or
+  // desk manager) — gating only on complaints.manage locked out FYP_HEAD To
+  // recipients whose role has no global desk capability.
 
   const id = String(formData.get("id") ?? "");
   const action = String(formData.get("action") ?? "");
@@ -81,7 +83,7 @@ export async function complaintActionAction(formData: FormData) {
 
 export async function complaintNoteAction(formData: FormData) {
   const user = await requireUser();
-  if (!can(user.role, "complaints.manage")) redirect("/dashboard?denied=1");
+  // addInternalNote authorizes via loadForAction (assignee / To recipient / manager).
 
   const id = String(formData.get("id") ?? "");
   const note = String(formData.get("note") ?? "");

@@ -18,14 +18,15 @@ export function AccountCredentialsCard({ credentials }: { credentials: AccountCr
   const [copied, setCopied] = useState(false);
   const roleLabel = credentials.role ? ROLE_LABELS[credentials.role as Role] ?? credentials.role : "Portal user";
 
+  const pending = credentials.accountStatus === "PENDING_ACTIVATION" || !credentials.passwordSet;
   const credentialText = [
     credentials.name ? `Name: ${credentials.name}` : "",
     `Role: ${roleLabel}`,
     `University ID: ${credentials.institutionalId}`,
     credentials.initialPassword ? `Password: ${credentials.initialPassword}` : "",
-    `Sign in: ${credentials.loginUrl}`,
+    pending ? "" : `Sign in: ${credentials.loginUrl}`,
     credentials.qrUrl ? `Quick-login QR: ${credentials.qrUrl}` : "",
-    credentials.activationUrl ? `Set/change password: ${credentials.activationUrl}` : "",
+    credentials.activationUrl ? `Activation link (single-use, 24 hours): ${credentials.activationUrl}` : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -37,18 +38,20 @@ export function AccountCredentialsCard({ credentials }: { credentials: AccountCr
     institutionalId: credentials.institutionalId,
     initialPassword: credentials.initialPassword,
     loginUrl: credentials.loginUrl,
-    qrUrl: credentials.qrUrl ?? credentials.loginUrl,
+    qrUrl: credentials.qrUrl,
+    activationUrl: credentials.activationUrl,
+    pendingActivation: pending,
   });
 
   const deliveryText = credentials.emailSent
-    ? `Emailed via Gmail SMTP to ${credentials.email}`
+    ? `Email sent via the configured SMTP server to ${credentials.email}`
     : credentials.emailReason === "smtp_not_configured"
-      ? "Account active — click Send via Gmail or copy credentials below"
+      ? `Email was NOT sent — SMTP is not configured on this deployment. ${pending ? "Copy the activation link below." : "Copy the credentials below."}`
       : credentials.emailReason === "send_failed"
-        ? "Account active — Gmail SMTP could not send; click Send via Gmail or copy below"
+        ? "Email was NOT sent — the SMTP server rejected the message. Copy the link below."
         : credentials.emailReason === "skipped"
-          ? "Account active — delivery skipped; click Send via Gmail or copy below"
-          : "Account active — no initial password was set; use the activation link below";
+          ? "Email delivery skipped; copy the link below."
+          : "No initial password was set; use the activation link below.";
 
   return (
     <div className="space-y-3">
@@ -57,9 +60,11 @@ export function AccountCredentialsCard({ credentials }: { credentials: AccountCr
         <CardHeader className="border-b px-5 py-4">
           <CardTitle className="flex items-center gap-2 text-sm font-semibold">
             <ShieldCheck className="h-4 w-4 text-primary" />
-            Account credentials
+            {pending ? "Account activation details" : "Account credentials"}
           </CardTitle>
-          <CardDescription>Shown once. Share them privately with the account holder.</CardDescription>
+          <CardDescription>
+            Shown once. {pending ? "Share the single-use activation link privately — the student chooses their own password." : "Share them privately with the account holder. Admission/office staff should not keep a copy."}
+          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 px-5 py-4">
           <p className={`flex items-start gap-1.5 text-xs ${credentials.emailSent ? "text-emerald-700" : "text-muted-foreground"}`}>

@@ -82,16 +82,26 @@ export function canViewIssue(user: Pick<User, "id" | "role" | "department">, iss
 
 /** The coordinator responsible for a student's section/department. */
 async function resolveCoordinator(student: User): Promise<{ coordinatorId: string | null; courseClassId: string | null }> {
+  // Prefer a class the student is actually enrolled in — that is the most
+  // accurate routing signal and avoids arbitrary same-section classes.
+  const enrolled = await prisma.enrollment.findFirst({
+    where: { studentId: student.id, status: "ACTIVE", class: { coordinatorId: { not: null } } },
+    orderBy: { class: { courseCode: "asc" } },
+    select: { classId: true, class: { select: { coordinatorId: true } } },
+  });
+  if (enrolled?.class.coordinatorId) {
+    return { coordinatorId: enrolled.class.coordinatorId, courseClassId: enrolled.classId };
+  }
+
   const profile = await prisma.studentProfile.findUnique({ where: { userId: student.id } });
   if (profile?.section) {
-    const cls = await prisma.courseClass.findFirst({
-      where: {
-        section: profile.section,
-        coordinatorId: { not: null },
-      },
-      orderBy: { courseCode: "asc" },
-      select: { coordinatorId: true, id: true },
+    const classes = await prisma.courseClass.findMany({
+      where: { section: profile.section, coordinatorId: { not: null } },
+      orderBy: [{ courseCode: "asc" }],
+      select: { coordinatorId: true, id: true, semester: true },
     });
+    const sem = profile.semester !== null && profile.semester !== undefined ? String(profile.semester) : null;
+    const cls = (sem ? classes.find((c) => c.semester.trim() === sem) : undefined) ?? classes[0];
     if (cls?.coordinatorId) return { coordinatorId: cls.coordinatorId, courseClassId: cls.id };
   }
   if (student.department) {
@@ -114,8 +124,18 @@ async function resolveCoordinator(student: User): Promise<{ coordinatorId: strin
 async function nextIssueReference(): Promise<string> {
   const year = new Date().getFullYear();
   const prefix = `ISS-${year}-`;
-  const count = await prisma.studentIssue.count({ where: { reference: { startsWith: prefix } } });
-  return issueReference(year, count + 1);
+  // Highest allocated suffix, not row count — deletions must not make the next
+  // reference collide with an existing higher number.
+  const rows = await prisma.studentIssue.findMany({
+    where: { reference: { startsWith: prefix } },
+    select: { reference: true },
+  });
+  let max = 0;
+  for (const row of rows) {
+    const match = /(\d+)\s*$/.exec(row.reference);
+    if (match) max = Math.max(max, Number.parseInt(match[1], 10));
+  }
+  return issueReference(year, max + 1);
 }
 
 export async function createIssue(
@@ -128,6 +148,22 @@ export async function createIssue(
 
   const { coordinatorId, courseClassId } = await resolveCoordinator(student);
 
+  // A client-supplied classId must be a class the student can legitimately
+  // reference (their own section), never an arbitrary class id.
+  let linkedClassId: string | null = input.courseClassId ?? courseClassId ?? null;
+  if (input.courseClassId) {
+    const profile = await prisma.studentProfile.findUnique({ where: { userId: student.id } });
+    const cls = await prisma.courseClass.findUnique({
+      where: { id: input.courseClassId },
+      select: { id: true, section: true },
+    });
+    if (!cls) throw new ServiceError("validation_error", "That course class does not exist", 422);
+    if (profile?.section && cls.section !== profile.section) {
+      throw new ServiceError("validation_error", "Choose a class from your own section", 422);
+    }
+    linkedClassId = cls.id;
+  }
+
   let created: { id: string } | null = null;
   let reference = await nextIssueReference();
   for (let attempt = 0; attempt < 3 && !created; attempt++) {
@@ -137,7 +173,7 @@ export async function createIssue(
           reference,
           studentId: student.id,
           coordinatorId,
-          courseClassId: input.courseClassId ?? courseClassId,
+          courseClassId: linkedClassId,
           kind: input.kind,
           title: input.title.trim(),
           details: input.details.trim(),
@@ -331,6 +367,11 @@ export async function applyIssueCorrection(
   if (!next) throw new ServiceError("validation_error", "Enter the corrected value", 422);
 
   const issue = await getIssue(user, id);
+  // A resolved/rejected issue is final; corrections can only be applied while
+  // the case is still live.
+  if (!canTransition(issue.status, "RESOLVED")) {
+    throw new ServiceError("conflict", "This issue is already closed and cannot be corrected", 409);
+  }
   const profile = await prisma.studentProfile.findUnique({ where: { userId: issue.studentId } });
   if (!profile) throw new ServiceError("not_found", "Student record not found", 404);
 

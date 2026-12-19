@@ -1,7 +1,7 @@
 "use server";
 
 import { headers } from "next/headers";
-import { resolveLoginIdentifier } from "@/server/services/accounts";
+import { loginBlockReason, resolveLoginIdentifier } from "@/server/services/accounts";
 import { ServiceError } from "@/server/services/forms";
 
 /**
@@ -45,6 +45,16 @@ export async function resolveLoginIdentifierAction(identifier: string): Promise<
   try {
     const user = await resolveLoginIdentifier(identifier, { rejectStudentEmail: true });
     if (!user) {
+      const blocked = await loginBlockReason(identifier);
+      if (blocked === "PENDING_ACTIVATION") {
+        return {
+          ok: false,
+          error: "This account is pending activation. Open the single-use activation link sent by the administration office, or ask them to resend it.",
+        };
+      }
+      if (blocked === "SUSPENDED") {
+        return { ok: false, error: "This account is suspended. Contact the coordination office or administrator." };
+      }
       return {
         ok: false,
         error: "We couldn't find that Student / University ID. Check it with the coordination office.",

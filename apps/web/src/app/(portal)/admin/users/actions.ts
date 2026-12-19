@@ -12,6 +12,7 @@ import {
   importAccountsFromCsv,
   initiateAccountRecovery,
   nextInstitutionalId,
+  resendActivationEmail,
   resetUserPassword,
   setAccountActive,
   updateAccountInfo,
@@ -121,16 +122,19 @@ export async function createAccountAction(formData: FormData): Promise<AccountAc
       phone: optional(formData, "phone"),
       personalEmail: optional(formData, "personalEmail"),
       address: optional(formData, "address"),
-      initialPassword: optional(formData, "initialPassword"),
     });
 
     revalidatePath("/admin/users");
     revalidatePath("/coordinator/students");
-    const message = result.emailDelivery.sent
-      ? `Created ${result.institutionalId} for ${text(formData, "name")}. Credentials emailed to ${email}.`
-      : result.passwordWasSet
-        ? `Created ${result.institutionalId} for ${text(formData, "name")}. Account is active — copy the credentials below.`
-        : `Created ${result.institutionalId} for ${text(formData, "name")}. Use the activation link below to set a password.`;
+    const emailHonest = result.emailDelivery.sent
+      ? `Activation email sent to ${email}.`
+      : result.emailDelivery.reason === "smtp_not_configured"
+        ? `Email was NOT sent: SMTP is not configured on this deployment (${result.emailDelivery.reason}).`
+        : `Email was NOT sent (${result.emailDelivery.reason ?? "delivery failed"}).`;
+    const message =
+      result.accountStatus === "ACTIVE"
+        ? `Created ${result.institutionalId} for ${text(formData, "name")} — Active. ${result.emailDelivery.sent ? `Credentials emailed to ${email}.` : "Copy the credentials below."}`
+        : `Created ${result.institutionalId} for ${text(formData, "name")} — Pending Activation. ${emailHonest} Copy the single-use activation link below and share it privately.`;
     return {
       ok: true,
       message,
@@ -141,6 +145,7 @@ export async function createAccountAction(formData: FormData): Promise<AccountAc
         role: result.role,
         passwordSet: result.passwordWasSet,
         initialPassword: result.initialPassword,
+        accountStatus: result.accountStatus,
         loginUrl: result.loginUrl,
         activationUrl: result.activationUrl,
         emailSent: result.emailDelivery.sent,
@@ -162,14 +167,39 @@ export async function toggleActiveAction(formData: FormData): Promise<AccountAct
   const userId = text(formData, "userId");
   const active = text(formData, "active") === "true";
   try {
-    await setAccountActive(me, userId, active);
+    const result = await setAccountActive(me, userId, active);
     revalidatePath("/admin/users");
     revalidatePath(`/admin/users/${userId}`);
-    return { ok: true, message: active ? "Account activated." : "Account deactivated — sign-in is blocked." };
+    return { ok: true, message: result.message };
   } catch (error) {
     return {
       ok: false,
       message: error instanceof ServiceError ? error.message : "Could not change the account status.",
+    };
+  }
+}
+
+export async function resendActivationAction(formData: FormData): Promise<AccountActionState> {
+  const me = await requireCapability("users.manage");
+  const userId = text(formData, "userId");
+  try {
+    const result = await resendActivationEmail(me, userId);
+    revalidatePath(`/admin/users/${userId}`);
+    revalidatePath("/admin/users");
+    const emailHonest = result.emailDelivery.sent
+      ? "Activation email sent through the configured mail server."
+      : result.emailDelivery.reason === "smtp_not_configured"
+        ? "Activation email was NOT sent: SMTP is not configured on this deployment. Copy the single-use link below and share it privately."
+        : `Activation email was NOT sent (${result.emailDelivery.reason ?? "delivery failed"}). Copy the single-use link below.`;
+    return {
+      ok: true,
+      message: `Fresh single-use activation link issued (expires in 24 hours). ${emailHonest}`,
+      link: result.url,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof ServiceError ? error.message : "Could not resend the activation link.",
     };
   }
 }
@@ -279,7 +309,7 @@ export async function importAccountsAction(formData: FormData): Promise<AccountA
         : "";
     return {
       ok: result.failed.length === 0,
-      message: `Imported ${result.created.length} account${result.created.length === 1 ? "" : "s"} (activation emails sent).${failureNote}`,
+      message: `Imported ${result.created.length} account${result.created.length === 1 ? "" : "s"} in Pending Activation state. Activation emails are only sent when SMTP is configured; open each account to copy its activation link.${failureNote}`,
     };
   } catch (error) {
     return {

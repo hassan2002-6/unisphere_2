@@ -6,10 +6,13 @@ import { appBaseUrl } from "@/lib/app-url";
 import { listAudit } from "@/server/services/audit";
 import { buildQrCard } from "@/server/qr-auth";
 import { renderChangeDetail } from "@/lib/audit-format";
+import { regenerateQrAction } from "./actions";
 import { PageHeader } from "@/components/page-header";
 import { ProfileDetailsCard } from "@/components/profile-details-card";
 import { ProfilePhotoCard } from "@/components/profile-photo-card";
 import { QrLoginCard } from "@/components/qr-login-card";
+import { ChangePasswordCard } from "@/components/change-password-card";
+import { SubmitButton } from "@/components/submit-button";
 import { UserAvatar } from "@/components/user-avatar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -34,7 +37,7 @@ function Field({ label, value, mono = false }: { label: string; value: React.Rea
 export default async function ProfilePage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; saved?: string; photo?: string; photoRemoved?: string }>;
+  searchParams: Promise<{ error?: string; saved?: string; photo?: string; photoRemoved?: string; qr?: string }>;
 }) {
   const user = await requireUser();
   const sp = await searchParams;
@@ -55,7 +58,13 @@ export default async function ProfilePage({
   let qr: Awaited<ReturnType<typeof buildQrCard>> | null = null;
   try {
     qr = await buildQrCard(
-      { id: user.id, role: user.role, registrationNo: user.registrationNo, employeeId: user.employeeId },
+      {
+        id: user.id,
+        role: user.role,
+        registrationNo: user.registrationNo,
+        employeeId: user.employeeId,
+        qrVersion: user.qrVersion,
+      },
       await appBaseUrl(),
     );
   } catch (error) {
@@ -101,6 +110,12 @@ export default async function ProfilePage({
           <AlertDescription>The default initials avatar is back on your profile and the top bar.</AlertDescription>
         </Alert>
       ) : null}
+      {sp.qr ? (
+        <Alert variant="success">
+          <AlertTitle>QR card regenerated</AlertTitle>
+          <AlertDescription>Your old QR links are revoked. Download or print the fresh card below.</AlertDescription>
+        </Alert>
+      ) : null}
 
       <ProfilePhotoCard
         name={user.name}
@@ -111,14 +126,29 @@ export default async function ProfilePage({
       />
 
       {qr ? (
-        <QrLoginCard
-          name={user.name}
-          roleLabel={ROLE_LABELS[user.role]}
-          institutionalId={uniId ?? "—"}
-          qrUrl={qr.url}
-          qrDataUrl={qr.dataUrl}
-        />
+        <div className="space-y-2">
+          <QrLoginCard
+            name={user.name}
+            roleLabel={ROLE_LABELS[user.role]}
+            institutionalId={uniId ?? "—"}
+            qrUrl={qr.url}
+            qrDataUrl={qr.dataUrl}
+          />
+          <div className="flex flex-wrap items-center gap-3 px-1">
+            <form action={regenerateQrAction}>
+              <SubmitButton variant="outline" size="sm" pendingLabel="Regenerating…">
+                Regenerate / revoke old QR card
+              </SubmitButton>
+            </form>
+            <p className="text-xs text-muted-foreground">
+              Lost or shared your QR by mistake? Regenerating invalidates every older copy immediately. Old cards also
+              expire automatically after 7 days.
+            </p>
+          </div>
+        </div>
       ) : null}
+
+      <ChangePasswordCard />
 
       <ProfileDetailsCard
         role={user.role}

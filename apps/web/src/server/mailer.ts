@@ -25,6 +25,8 @@ export type WelcomeEmailInput = {
   initialPassword?: string;
   loginUrl: string;
   activationUrl?: string;
+  /** `activation` = account is pending and the holder must choose a password. */
+  kind?: "welcome" | "activation";
   /** Fresh QR quick-login URL and its PNG attachment. */
   qrUrl?: string;
   qrPng?: Buffer;
@@ -91,7 +93,6 @@ export async function sendWelcomeEmail(input: WelcomeEmailInput): Promise<MailRe
     return { sent: false, reason: "no_credentials" };
   }
 
-  const name = escapeHtml(input.name);
   const role = escapeHtml(input.role ?? "Portal user");
   const institutionalId = escapeHtml(input.institutionalId);
   const loginUrl = escapeHtml(input.loginUrl);
@@ -102,8 +103,13 @@ export async function sendWelcomeEmail(input: WelcomeEmailInput): Promise<MailRe
   const passwordBlock = password
     ? `<tr><td style="padding:6px 0;color:#555">Initial password</td><td style="padding:6px 0;font-family:monospace;font-weight:700">${password}</td></tr>`
     : "";
+  const isActivation = input.kind === "activation";
+  const heading = isActivation ? "Activate your UniSphere account" : "Welcome to UniSphere";
+  const intro = isActivation
+    ? `Hello ${escapeHtml(input.name)}, your Salim Habib University portal account has been created. Set your own password using the single-use activation link below.`
+    : `Hello ${escapeHtml(input.name)}, your Salim Habib University portal account is ready.`;
   const activationBlock = activationUrl
-    ? `<p style="margin:18px 0 0"><a href="${activationUrl}" style="background:#c8102e;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none">Set or change your password</a></p>
+    ? `<p style="margin:18px 0 0"><a href="${activationUrl}" style="background:#c8102e;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none">${isActivation ? "Activate your account" : "Set or change your password"}</a></p>
        <p style="color:#777;font-size:12px;margin-top:10px">The link is single-use and expires in 24 hours.</p>`
     : "";
   const qrBlock = qrUrl
@@ -120,8 +126,8 @@ export async function sendWelcomeEmail(input: WelcomeEmailInput): Promise<MailRe
     <div style="background:#fff;border:1px solid #e5e5e5;border-radius:10px;overflow:hidden">
       <div style="height:5px;background:#c8102e"></div>
       <div style="padding:24px">
-        <h1 style="font-size:19px;margin:0 0 6px">Welcome to UniSphere</h1>
-        <p style="color:#555;margin:0 0 18px">Hello ${name}, your Salim Habib University portal account is ready.</p>
+        <h1 style="font-size:19px;margin:0 0 6px">${heading}</h1>
+        <p style="color:#555;margin:0 0 18px">${intro}</p>
         <table style="width:100%;font-size:14px;border-collapse:collapse">
           <tr><td style="padding:6px 0;color:#555">Role</td><td style="padding:6px 0;font-weight:600">${role}</td></tr>
           <tr><td style="padding:6px 0;color:#555">Student / University ID</td><td style="padding:6px 0;font-family:monospace;font-weight:700">${institutionalId}</td></tr>
@@ -140,12 +146,14 @@ export async function sendWelcomeEmail(input: WelcomeEmailInput): Promise<MailRe
   const textLines = [
     `Hello ${input.name},`,
     "",
-    "Your UniSphere account is ready.",
+    input.kind === "activation"
+      ? "Your UniSphere account has been created. Activate it and set your own password using the single-use link below."
+      : "Your UniSphere account is ready.",
     `Role: ${input.role ?? "Portal user"}`,
     `Student / University ID: ${input.institutionalId}`,
     input.initialPassword ? `Initial password: ${input.initialPassword}` : "",
-    `Sign in: ${input.loginUrl}`,
-    input.activationUrl ? `Set or change your password: ${input.activationUrl}` : "",
+    input.kind === "activation" ? "" : `Sign in: ${input.loginUrl}`,
+    input.activationUrl ? `Activate / set your password: ${input.activationUrl}` : "",
     input.qrUrl ? `Quick-login QR link: ${input.qrUrl}` : "",
     "",
     "If you were not expecting this account, contact the Course Coordinator or University Administration.",
@@ -166,7 +174,9 @@ export async function sendWelcomeEmail(input: WelcomeEmailInput): Promise<MailRe
     await transporter.sendMail({
       from: smtp.from,
       to: input.to,
-      subject: `Your UniSphere account (${input.institutionalId})`,
+      subject: isActivation
+        ? `Activate your UniSphere account (${input.institutionalId})`
+        : `Your UniSphere account (${input.institutionalId})`,
       text: textLines.join("\n"),
       html,
       attachments: input.qrPng

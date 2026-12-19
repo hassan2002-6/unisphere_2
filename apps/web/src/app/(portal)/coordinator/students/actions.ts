@@ -43,8 +43,8 @@ export async function correctStudentRecordAction(formData: FormData) {
 
 /**
  * Create a student account (Coordinator or Administrator). The service
- * re-checks `students.provision`, forces a STUDENT profile, sets the Clerk
- * password and emails/copies the credentials.
+ * re-checks `students.provision`, forces a STUDENT profile, and creates the
+ * account in Pending Activation with a single-use activation link.
  */
 export async function createStudentAccountAction(formData: FormData): Promise<AccountActionState> {
   const me = await requireCapability("students.provision");
@@ -66,16 +66,16 @@ export async function createStudentAccountAction(formData: FormData): Promise<Ac
       program: value("program") || undefined,
       semester: semester !== undefined && Number.isFinite(semester) ? semester : undefined,
       section: value("section") || undefined,
-      initialPassword: value("initialPassword") || undefined,
     });
 
     revalidatePath("/coordinator/students");
     revalidatePath("/admin/users");
-    const message = result.emailDelivery.sent
-      ? `Created ${result.institutionalId} for ${name}. Credentials emailed to ${email}.`
-      : result.passwordWasSet
-        ? `Created ${result.institutionalId} for ${name}. Account is active — copy the credentials below.`
-        : `Created ${result.institutionalId} for ${name}. Use the activation link below to set a password.`;
+    const emailHonest = result.emailDelivery.sent
+      ? `Activation email sent to ${email}.`
+      : result.emailDelivery.reason === "smtp_not_configured"
+        ? "Email was NOT sent: SMTP is not configured on this deployment."
+        : `Email was NOT sent (${result.emailDelivery.reason ?? "delivery failed"}).`;
+    const message = `Created ${result.institutionalId} for ${name} — Pending Activation. ${emailHonest} Copy the single-use activation link below and share it privately.`;
 
     return {
       ok: true,
@@ -83,12 +83,17 @@ export async function createStudentAccountAction(formData: FormData): Promise<Ac
       credentials: {
         institutionalId: result.institutionalId,
         email,
+        name: result.name,
+        role: result.role,
         passwordSet: result.passwordWasSet,
         initialPassword: result.initialPassword,
+        accountStatus: result.accountStatus,
         loginUrl: result.loginUrl,
         activationUrl: result.activationUrl,
         emailSent: result.emailDelivery.sent,
         emailReason: result.emailDelivery.reason,
+        qrUrl: result.qrUrl,
+        qrDataUrl: result.qrDataUrl,
       },
     };
   } catch (error) {

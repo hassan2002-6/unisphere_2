@@ -57,6 +57,9 @@ export default async function QrLoginPage({
       id: true,
       clerkId: true,
       isActive: true,
+      accountStatus: true,
+      activatedAt: true,
+      qrVersion: true,
       name: true,
       role: true,
       registrationNo: true,
@@ -64,7 +67,20 @@ export default async function QrLoginPage({
     },
   });
   if (!user) return <ErrorCard message="That account no longer exists." />;
-  if (!user.isActive) return <ErrorCard message="This account is deactivated. Contact the coordination office." />;
+  if (user.accountStatus !== "ACTIVE" || !user.isActive) {
+    return (
+      <ErrorCard
+        message={
+          user.accountStatus === "PENDING_ACTIVATION"
+            ? "This account is still pending activation. Open the activation link from your email first."
+            : "This account is suspended. Contact the coordination office."
+        }
+      />
+    );
+  }
+  if (verified.version !== user.qrVersion) {
+    return <ErrorCard message="This QR card has been revoked. Download a fresh card from My Profile after signing in with your password." />;
+  }
   if (user.clerkId.startsWith("pending:")) {
     return <ErrorCard message="This account has not been linked to Clerk yet. Use the activation link first." />;
   }

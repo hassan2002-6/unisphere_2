@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSignIn, useUser } from "@clerk/nextjs";
 import { CheckCircle2, Eye, EyeOff, KeyRound, Loader2, ShieldCheck } from "lucide-react";
+import { completeActivationAction } from "@/app/activate/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -26,10 +27,10 @@ function textOf(error: unknown): string {
 function describePasswordError(error: unknown): string {
   const code = (error as { errors?: { code?: string }[]; code?: string } | null);
   const c = code?.errors?.[0]?.code ?? code?.code ?? "";
-  if (c.includes("length")) return "Use at least 8 characters.";
+  if (c.includes("length")) return "Use at least 15 characters.";
   if (c.includes("password_incorrect") || c.includes("current_password")) return "Your current password is incorrect.";
   if (c.includes("pwned") || c.includes("compromis")) return "That password has appeared in a data breach — choose a different one.";
-  if (c.includes("validation")) return "Choose a stronger password: at least 8 characters with a letter and a number.";
+  if (c.includes("validation")) return "Choose a stronger password: at least 15 characters with uppercase, lowercase and a number.";
   if (c.includes("too_many")) return "Too many attempts — wait a minute and try again.";
   return textOf(error) || "The password could not be saved. Try again.";
 }
@@ -37,7 +38,7 @@ function describePasswordError(error: unknown): string {
 type Stage = "checking" | "form" | "done" | "invalid";
 type Mode = "set" | "replace" | "already";
 
-const MIN_LEN = 8;
+const MIN_LEN = 15;
 
 export function ActivateForm() {
   const { signIn, fetchStatus } = useSignIn();
@@ -99,14 +100,18 @@ export function ActivateForm() {
     setStage("form");
   }, [isLoaded, isSignedIn, user]);
 
-  const meetsRules = password.length >= MIN_LEN && /[A-Za-z]/.test(password) && /\d/.test(password);
+  const meetsRules =
+    password.length >= MIN_LEN &&
+    /[A-Z]/.test(password) &&
+    /[a-z]/.test(password) &&
+    /\d/.test(password);
   const matches = password.length > 0 && password === confirm;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!user) return;
     if (!meetsRules) {
-      setError(`Use at least ${MIN_LEN} characters with a letter and a number.`);
+      setError(`Use at least ${MIN_LEN} characters with uppercase, lowercase and a number.`);
       return;
     }
     if (!matches) {
@@ -122,8 +127,14 @@ export function ActivateForm() {
     try {
       await user.updatePassword({
         newPassword: password,
+        signOutOfOtherSessions: true,
         ...(mode === "replace" ? { currentPassword: current } : {}),
       });
+      const activation = await completeActivationAction();
+      if (!activation.ok) {
+        setError(activation.message);
+        return;
+      }
       setStage("done");
       router.refresh();
     } catch (err) {
@@ -168,10 +179,10 @@ export function ActivateForm() {
         <div className="flex items-start gap-3 rounded-lg border border-[#c3e6cb] bg-[#d4edda] px-4 py-3 text-[13px] text-[#155724]">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
-            <p className="font-semibold">Your password is set.</p>
+            <p className="font-semibold">Your password is set and your account is active.</p>
             <p className="mt-1">
-              Use your university email (or University ID) and this password from now on. Nobody at the university can see
-              or reset it without going through the secure flow again.
+              Use your Student / University ID and this password from now on. Your QR quick-login card is now
+              available from My Profile.
             </p>
           </div>
         </div>
@@ -254,8 +265,15 @@ export function ActivateForm() {
             <li className={password.length >= MIN_LEN ? "text-[#155724]" : undefined}>
               {password.length >= MIN_LEN ? "✓" : "•"} At least {MIN_LEN} characters
             </li>
-            <li className={/[A-Za-z]/.test(password) && /\d/.test(password) ? "text-[#155724]" : undefined}>
-              {/[A-Za-z]/.test(password) && /\d/.test(password) ? "✓" : "•"} Contains a letter and a number
+            <li
+              className={
+                /[A-Z]/.test(password) && /[a-z]/.test(password) && /\d/.test(password)
+                  ? "text-[#155724]"
+                  : undefined
+              }
+            >
+              {/[A-Z]/.test(password) && /[a-z]/.test(password) && /\d/.test(password) ? "✓" : "•"} Contains uppercase,
+              lowercase and a number
             </li>
           </ul>
         </div>

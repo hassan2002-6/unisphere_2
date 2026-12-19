@@ -32,7 +32,7 @@ export function CreateStudentAccountForm() {
           <Input name="institutionalId" required placeholder="e.g. S23CSC045" />
         </label>
         <label className="space-y-1 text-[13px] font-medium">
-          Email <span className="font-normal text-muted-foreground">(credentials are sent here)</span>
+          Email <span className="font-normal text-muted-foreground">(activation link is delivered here when SMTP is configured)</span>
           <Input name="email" type="email" required placeholder="ayesha.khan@shu.edu.pk" />
         </label>
         <label className="space-y-1 text-[13px] font-medium">
@@ -53,15 +53,11 @@ export function CreateStudentAccountForm() {
             <Input name="section" placeholder="A" />
           </label>
         </div>
-        <label className="space-y-1 text-[13px] font-medium sm:col-span-2">
-          Initial password <span className="font-normal text-muted-foreground">(optional — blank generates SHU@ + 12 characters)</span>
-          <Input name="initialPassword" autoComplete="new-password" placeholder="Leave blank to auto-generate" />
-        </label>
       </div>
 
       <p className="text-xs text-muted-foreground">
-        The account is active immediately. When SMTP is configured the credentials are emailed; otherwise copy the
-        one-time card below (the activation link is a secondary reset option).
+        The account starts as Pending Activation and no password is set here. Share the single-use activation link
+        below (24 hours); the student chooses their own password and then gets a QR card in My Profile.
       </p>
 
       <SubmitButton pendingLabel="Creating…">Create student account</SubmitButton>

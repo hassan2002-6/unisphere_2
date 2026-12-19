@@ -24,25 +24,26 @@ export const dynamic = "force-dynamic";
 export default async function BroadcastPage() {
   await requireCapability("broadcast");
 
-  let recent: { id: string; title: string; body: string; createdAt: Date; recipients: number }[] = [];
+  let recent: { title: string; body: string; createdAt: Date; recipients: number }[] = [];
   let dbError = false;
   try {
     const announcements = await prisma.notification.findMany({
       where: { type: "ANNOUNCEMENT" },
       orderBy: { createdAt: "desc" },
-      take: 8,
-      select: { id: true, title: true, body: true, createdAt: true },
+      take: 400,
+      select: { title: true, body: true, createdAt: true },
     });
-    recent = announcements.map((a) => ({ ...a, recipients: 0 }));
-    // Count recipients cheaply: notifications created within the same second by the batch.
-    for (const r of recent) {
-      const from = new Date(r.createdAt.getTime() - 1000);
-      const to = new Date(r.createdAt.getTime() + 1000);
-      const rows = await prisma.notification.count({
-        where: { type: "ANNOUNCEMENT", createdAt: { gte: from, lte: to } },
-      });
-      r.recipients = rows;
+    // One broadcast creates many identical rows in a single transaction, so
+    // group by title + body + exact createdAt (DB transaction timestamp) and
+    // use the group size as the recipient count.
+    const groups = new Map<string, { title: string; body: string; createdAt: Date; recipients: number }>();
+    for (const row of announcements) {
+      const key = `${row.createdAt.getTime()}\u0000${row.title}\u0000${row.body}`;
+      const existing = groups.get(key);
+      if (existing) existing.recipients += 1;
+      else groups.set(key, { ...row, recipients: 1 });
     }
+    recent = Array.from(groups.values()).slice(0, 8);
   } catch (error) {
     console.error("broadcast load failed:", error);
     dbError = true;
@@ -141,7 +142,7 @@ export default async function BroadcastPage() {
             ) : (
               <ul className="divide-y">
                 {recent.map((a) => (
-                  <li key={a.id} className="space-y-1 py-3 first:pt-0 last:pb-0">
+                  <li key={`${a.createdAt.getTime()}-${a.title}`} className="space-y-1 py-3 first:pt-0 last:pb-0">
                     <div className="flex items-start justify-between gap-3">
                       <p className="text-sm font-medium">{a.title}</p>
                       <Badge variant="secondary" className="shrink-0 text-[11px] font-normal">

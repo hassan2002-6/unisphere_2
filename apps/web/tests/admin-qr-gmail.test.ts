@@ -14,6 +14,7 @@ const user = {
   role: "STUDENT",
   registrationNo: "S26CSC001",
   employeeId: null,
+  qrVersion: 0,
 };
 
 beforeAll(() => {
@@ -23,7 +24,12 @@ beforeAll(() => {
 describe("QR login tokens", () => {
   it("round-trips a valid token", () => {
     const token = createQrLoginToken(user);
-    expect(verifyQrLoginToken(token)).toEqual({ ok: true, userId: "user-123" });
+    expect(verifyQrLoginToken(token)).toEqual({ ok: true, userId: "user-123", version: 0 });
+  });
+
+  it("carries the account QR version so regenerated cards can revoke older ones", () => {
+    const token = createQrLoginToken({ ...user, qrVersion: 3 });
+    expect(verifyQrLoginToken(token)).toEqual({ ok: true, userId: "user-123", version: 3 });
   });
 
   it("rejects an expired token", () => {
@@ -72,6 +78,24 @@ describe("Gmail compose URL", () => {
     expect(params.get("body")).toContain("FAC005");
     expect(params.get("body")).toContain("SHU@Ab12cd");
     expect(params.get("body")).toContain("qr-login?t=abc.def");
+  });
+
+  it("uses an activation-specific message for pending accounts and never includes a password", () => {
+    const url = buildGmailComposeUrl({
+      to: "new.student@shu.edu.pk",
+      name: "New Student",
+      role: "Student",
+      institutionalId: "S26CSC010",
+      loginUrl: "https://portal.example.edu/sign-in",
+      activationUrl: "https://portal.example.edu/activate?__clerk_ticket=abc",
+      pendingActivation: true,
+    });
+    const params = new URL(url).searchParams;
+    expect(params.get("su")).toContain("Activate your UniSphere account");
+    expect(params.get("body")).toContain("Activation link");
+    expect(params.get("body")).toContain("activate?__clerk_ticket=abc");
+    expect(params.get("body")).not.toContain("Initial password");
+    expect(params.get("body")).not.toContain("Quick-login QR");
   });
 });
 

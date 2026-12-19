@@ -83,7 +83,7 @@ function cannedReply(context: string[]): string {
     "",
     top || "Nothing matched in the knowledge base — try rephrasing, or contact the coordination office.",
     "",
-    "(Set GROQ_API_KEY in the environment to enable full AI answers.)",
+    "(Set an AI provider key such as COMMANDCODE_API_KEY — or AI_API_KEY + AI_BASE_URL — in the environment to enable full AI answers.)",
   ].join("\n");
 }
 

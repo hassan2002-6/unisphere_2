@@ -8,6 +8,7 @@ import {
   createAccountAction,
   importAccountsAction,
   recoveryLinkAction,
+  resendActivationAction,
   resetUserPasswordAction,
   suggestInstitutionalIdAction,
   toggleActiveAction,
@@ -38,17 +39,6 @@ const ROLES = [
 
 const PROGRAMS = ["BSCS", "BSSE", "BSAI", "BSCY", "BBA", "PharmD"] as const;
 const SECTIONS = ["A", "B", "C"] as const;
-
-function makeStrongPassword(): string {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-  for (;;) {
-    const bytes = new Uint8Array(12);
-    window.crypto.getRandomValues(bytes);
-    let tail = "";
-    for (const byte of bytes) tail += alphabet[byte % alphabet.length];
-    if (/[A-Za-z]/.test(tail) && /\d/.test(tail)) return `SHU@${tail}`;
-  }
-}
 
 function Result({ state }: { state: AccountActionState | null }) {
   const [copied, setCopied] = useState(false);
@@ -104,8 +94,6 @@ export function CreateAccountForm({
   const [autoId, setAutoId] = useState(true);
   const [program, setProgram] = useState("BSCS");
   const [batch, setBatch] = useState(String(new Date().getFullYear()));
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [refreshingId, setRefreshingId] = useState(false);
   const isStudent = role === "STUDENT";
 
@@ -284,47 +272,12 @@ export function CreateAccountForm({
             <Input name="address" placeholder="House, street, city" />
           </label>
         ) : null}
-
-        <label className="space-y-1 text-[13px] font-medium sm:col-span-2">
-          Initial password{" "}
-          <span className="font-normal text-muted-foreground">(blank generates a strong SHU@ password)</span>
-          <div className="flex flex-wrap gap-2">
-            <div className="relative min-w-[220px] flex-1">
-              <Input
-                name="initialPassword"
-                type={showPassword ? "text" : "password"}
-                autoComplete="new-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="Leave blank to auto-generate"
-                className="pr-10"
-              />
-              <button
-                type="button"
-                aria-label={showPassword ? "Hide password" : "Show password"}
-                onClick={() => setShowPassword((value) => !value)}
-                className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted-foreground hover:text-foreground"
-              >
-                {showPassword ? "Hide" : "Show"}
-              </button>
-            </div>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => {
-                setPassword(makeStrongPassword());
-                setShowPassword(true);
-              }}
-            >
-              <KeyRound className="mr-1 h-4 w-4" />
-              Generate Strong Password
-            </Button>
-          </div>
-        </label>
       </div>
       <p className="text-xs text-muted-foreground">
-        The account is active immediately with the initial password. The credentials card below includes the QR
-        quick-login card and a Gmail compose button; a single-use activation link remains as a reset fallback.
+        New accounts start as <strong>Pending Activation</strong> and no password is set by the administrator. The
+        account holder receives a single-use 24-hour activation link (or you can copy it below when email is not
+        configured) and chooses their own password. Their QR quick-login card becomes available in My Profile only after
+        activation. Email is reported as sent only when the configured SMTP server accepts it.
       </p>
       <SubmitButton pendingLabel="Creating…">Create account</SubmitButton>
       <Result state={state} />
@@ -364,15 +317,39 @@ export function CsvImportForm() {
 
 export function AccountStatusButton({
   userId,
-  active,
+  status,
   disabled,
 }: {
   userId: string;
-  active: boolean;
+  status: "PENDING_ACTIVATION" | "ACTIVE" | "SUSPENDED";
   disabled?: boolean;
 }) {
   const [state, formAction, pending] = useActionState<AccountActionState | null, FormData>(
     async (_prev, formData) => toggleActiveAction(formData),
+    null,
+  );
+  const suspended = status === "SUSPENDED";
+  const pendingActivation = status === "PENDING_ACTIVATION";
+  const reactivate = suspended;
+
+  return (
+    <div>
+      <form action={formAction}>
+        <input type="hidden" name="userId" value={userId} />
+        <input type="hidden" name="active" value={reactivate ? "true" : "false"} />
+        <Button type="submit" variant={reactivate ? "default" : "destructive"} disabled={pending || disabled}>
+          {pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : reactivate ? <ShieldCheck className="mr-2 h-4 w-4" /> : <ShieldOff className="mr-2 h-4 w-4" />}
+          {reactivate ? "Reactivate account" : pendingActivation ? "Suspend pending account" : "Suspend account"}
+        </Button>
+      </form>
+      <Result state={state} />
+    </div>
+  );
+}
+
+export function ResendActivationButton({ userId, disabled }: { userId: string; disabled?: boolean }) {
+  const [state, formAction, pending] = useActionState<AccountActionState | null, FormData>(
+    async (_prev, formData) => resendActivationAction(formData),
     null,
   );
 
@@ -380,10 +357,9 @@ export function AccountStatusButton({
     <div>
       <form action={formAction}>
         <input type="hidden" name="userId" value={userId} />
-        <input type="hidden" name="active" value={active ? "false" : "true"} />
-        <Button type="submit" variant={active ? "destructive" : "default"} disabled={pending || disabled}>
-          {pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : active ? <ShieldOff className="mr-2 h-4 w-4" /> : <ShieldCheck className="mr-2 h-4 w-4" />}
-          {active ? "Deactivate account" : "Activate account"}
+        <Button type="submit" variant="secondary" disabled={pending || disabled}>
+          {pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <KeyRound className="mr-2 h-4 w-4" />}
+          Resend activation email
         </Button>
       </form>
       <Result state={state} />

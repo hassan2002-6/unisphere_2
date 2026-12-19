@@ -4,6 +4,7 @@ import type { User } from "@unisphere/db";
 import { cn } from "cn";
 import { countUnreadComplaints, listInboxComplaints, listManagedComplaints } from "@/server/services/complaints";
 import { mapInboxView } from "@/lib/complaint-policy";
+import { can } from "@/lib/rbac";
 import { ComplaintInbox } from "@/components/complaint-inbox";
 import { ComplaintManager } from "@/components/complaint-manager";
 import { ComplaintFilters } from "@/components/complaint-filters";
@@ -38,7 +39,8 @@ export async function ComplaintOffice({
   labels: { title: string; description: string };
   filters: ComplaintOfficeFilters;
 }) {
-  const tab = filters.tab === "desk" ? "desk" : "inbox";
+  const canDesk = can(user.role, "complaints.manage");
+  const tab = canDesk && filters.tab === "desk" ? "desk" : "inbox";
   const view = mapInboxView(filters.view).view;
 
   let inbox: Awaited<ReturnType<typeof listInboxComplaints>> | null = null;
@@ -97,9 +99,11 @@ export async function ComplaintOffice({
             </Badge>
           ) : null}
         </Link>
-        <Link href={`${basePath}?tab=desk`} aria-current={tab === "desk" ? "page" : undefined} className={tabClass(tab === "desk")}>
-          Complaints desk
-        </Link>
+        {canDesk ? (
+          <Link href={`${basePath}?tab=desk`} aria-current={tab === "desk" ? "page" : undefined} className={tabClass(tab === "desk")}>
+            Complaints desk
+          </Link>
+        ) : null}
       </nav>
 
       {tab === "inbox" && inbox ? (
